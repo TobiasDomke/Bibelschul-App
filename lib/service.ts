@@ -64,8 +64,9 @@ const CODE = "[ABCDEFGHJKMNPQRSTUVWXYZ23456789]";
 /** Pulls an eight-character code out of typed text, a message or a link. */
 export function parseCode(raw: string) {
   const upper = raw.toUpperCase();
+  // No lookbehind: iOS before 16.4 does not know it.
   const dashed = new RegExp(
-    `(?<![A-Z0-9])(${CODE}{4})-(${CODE}{4})(?![A-Z0-9-])`,
+    `(?:^|[^A-Z0-9-])(${CODE}{4})-(${CODE}{4})(?![A-Z0-9-])`,
   ).exec(upper);
   if (dashed) return `${dashed[1]}-${dashed[2]}`;
   const compact = upper.replace(/[\s-]/g, "");

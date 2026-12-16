@@ -292,6 +292,8 @@ for (const raw of ["", "{}", '{"app":"leseweg-sync","version":2,"changedAt":1}',
   assert.throws(() => decodeDocument(raw), /sync/);
 assert.equal(parseCode("https://leseweg.pages.dev/#gruppe=ABCD-EFGH"), "ABCD-EFGH");
 assert.equal(parseCode("kein code"), null);
+assert.equal(parseCode("Code: abcd-efgh."), "ABCD-EFGH");
+assert.equal(parseCode("ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"), null, "a recovery code is no pairing code");
 
 // The same engine on the browser database: change marks and safety copies.
 globalThis.indexedDB = new IDBFactory();

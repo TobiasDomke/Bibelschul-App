@@ -97,9 +97,9 @@ try {
   // Creating accounts is limited per address, not per device.
   const from = (ip) => ({ "X-Forwarded-For": ip });
   const results = [];
-  for (let i = 0; i < 12; i++)
+  for (let i = 0; i < 62; i++)
     results.push((await call("/sync/account", "POST", { name: "x", deviceName: "y" }, token(), from("203.0.113.9"))).status);
-  assert.equal(results.filter((s) => s === 201).length, 10);
+  assert.equal(results.filter((s) => s === 201).length, 60);
   assert.equal(results.at(-1), 429);
   assert.equal((await call("/sync/account", "POST", { name: "x", deviceName: "y" }, token(), from("203.0.113.10"))).status, 201);
   // Guessing pairing codes is limited per address.

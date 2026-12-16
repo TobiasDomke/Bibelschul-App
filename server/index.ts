@@ -116,7 +116,8 @@ export function createService({ db, origins, now = Date.now }: Options) {
     VAPID_PRIVATE_KEY: "",
   };
   const requests = limiter(600, 60_000, now);
-  const creations = limiter(10, 3_600_000, now);
+  // A whole class may sit behind one school address.
+  const creations = limiter(60, 3_600_000, now);
   return async (request: Request, ip: string) => {
     const origin = request.headers.get("Origin");
     const allowed = origin !== null && origins.includes(origin);
