@@ -24,7 +24,7 @@ const { today, bible52Units } = await load("lib/planner");
 const { prepareState } = await load("lib/adaptive");
 
 const db = openDatabase(":memory:", "worker/migrations");
-const service = createService({ db, origins: ["https://leseweg.pages.dev"] });
+const { handle: service } = createService({ db, origins: ["https://leseweg.pages.dev"] });
 const uuid = () => crypto.randomUUID();
 const start = today("Europe/Berlin");
 let online = true;

@@ -1,7 +1,7 @@
 // The home-server service over real HTTP: storage, limits, CORS, restart.
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createECDH, randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
@@ -13,7 +13,15 @@ await build({
   format: "esm",
   outfile: ".test-runtime/server.mjs",
 });
-const { listen, openDatabase, limiter } = await import("../.test-runtime/server.mjs");
+const { createService, listen, openDatabase, limiter } = await import("../.test-runtime/server.mjs");
+await build({
+  entryPoints: ["server/app-files.ts"],
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  outfile: ".test-runtime/app-files.mjs",
+});
+const { loadApp } = await import("../.test-runtime/app-files.mjs");
 const dir = await mkdtemp(join(tmpdir(), "leseweg-server-"));
 const file = join(dir, "leseweg.db");
 const APP = "https://leseweg.pages.dev";
@@ -39,9 +47,9 @@ const call = async (path, method = "GET", body, who, extra = {}) => {
 };
 try {
   assert.deepEqual((await call("/health")).data, { ok: true });
-  // Only sync and groups are served; reminders stay with the worker.
-  for (const path of ["/", "/config", "/subscription", "/test", "/syncx"])
-    assert.equal((await call(path)).status, 404, path);
+  // Without the built app and keys: no pages and no reminders.
+  for (const path of ["/", "/syncx"]) assert.equal((await call(path)).status, 404, path);
+  assert.equal((await call("/config")).data.available, false);
   assert.equal((await call("/sync")).status, 401);
   assert.equal((await call("/groups")).status, 401);
 
@@ -109,6 +117,83 @@ try {
   assert.equal(guesses.filter((s) => s === 404).length, 20);
   assert.equal(guesses.at(-1), 429);
 
+  // The app itself: same paths, types and headers as the static hosting.
+  const site = join(dir, "app");
+  await mkdir(join(site, "assets"), { recursive: true });
+  const script = "console.log(1);".repeat(500);
+  for (const [name, text] of Object.entries({
+    "index.html": "<!doctype html><title>Leseweg</title>",
+    "sw.js": "self.x = 1;",
+    "manifest.webmanifest": "{}",
+    "icon.png": "png",
+    "assets/index-abc.js": script,
+    "geheim.env": "SECRET",
+    _headers: "/*\n  X-Content-Type-Options: nosniff\n  Content-Security-Policy: default-src 'self'; connect-src 'self' https://a.example\n/sw.js\n  Cache-Control: no-cache\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n",
+  }))
+    await writeFile(join(site, name), text);
+  const home = "https://home.example";
+  const keys = { publicKey: "B".repeat(87), privateKey: "c".repeat(43) };
+  const web = await listen({ db: run.db, origins: [home, APP], app: loadApp(site), vapid: keys }, 0);
+  const base = `http://127.0.0.1:${web.address().port}`;
+  try {
+    const get = (path, headers = {}, method = "GET") => fetch(base + path, { headers, method, redirect: "manual" });
+    const page = await get("/");
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type"), /^text\/html/);
+    assert.equal(page.headers.get("cache-control"), "no-cache");
+    assert.equal(page.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(page.headers.get("content-security-policy"), "default-src 'self'; connect-src 'self' https://a.example");
+    assert.equal(await (await get("/index.html")).text(), await page.text());
+    const asset = await get("/assets/index-abc.js", { "Accept-Encoding": "br, gzip" });
+    assert.equal(asset.headers.get("content-encoding"), "br");
+    assert.match(asset.headers.get("content-type"), /^text\/javascript/);
+    assert.match(asset.headers.get("cache-control"), /immutable/);
+    assert.equal(await asset.text(), script);
+    assert.equal(await (await get("/assets/index-abc.js", { "Accept-Encoding": "identity" })).text(), script);
+    assert.equal((await get("/assets/index-abc.js", { "If-None-Match": asset.headers.get("etag") })).status, 304);
+    const head = await get("/sw.js", {}, "HEAD");
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("cache-control"), "no-cache");
+    assert.equal((await get("/manifest.webmanifest")).headers.get("content-type"), "application/manifest+json");
+    assert.match((await get("/eine-seite")).headers.get("content-type"), /^text\/html/);
+    assert.match(await (await get("/_headers")).text(), /<title>Leseweg/);
+    for (const path of ["/geheim.env", "/../leseweg.db", "/%2e%2e/leseweg.db", "/assets/fehlt.js"])
+      assert.equal((await get(path)).status, 404, path);
+    assert.equal((await get("/", {}, "POST")).status, 404);
+
+    // Browsers send no Origin for a GET to the same address. Reminders still
+    // work there, but not from the former address.
+    assert.deepEqual(await (await get("/config")).json(), { publicKey: keys.publicKey, available: true });
+    const reader = { Authorization: "Bearer " + token() };
+    assert.deepEqual(await (await get("/subscription", reader)).json(), { enabled: false });
+    assert.equal((await get("/subscription", { ...reader, Origin: APP })).status, 403);
+    assert.equal((await get("/sync", { ...reader, Origin: APP })).status, 404, "sync stays open to the former address");
+    const ecdh = createECDH("prime256v1");
+    ecdh.generateKeys();
+    const body = JSON.stringify({
+      time: "07:30", timezone: "Europe/Berlin", language: "de",
+      subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/test", keys: { p256dh: ecdh.getPublicKey("base64url"), auth: randomBytes(16).toString("base64url") } },
+    });
+    const saved = await fetch(base + "/subscription", { method: "PUT", headers: { ...reader, "Content-Type": "application/json", Origin: home }, body });
+    assert.equal(saved.status, 200);
+    assert.equal((await (await get("/subscription", reader)).json()).enabled, true);
+    run.db.exec("UPDATE reminders SET next_run = 0 WHERE next_run > 0");
+    run.db.prepare("UPDATE reminders SET next_run = ?").run(Date.now() - 1000);
+    const service = createService({ db: run.db, origins: [home, APP], vapid: keys });
+    const sent = [];
+    const sender = async (row, env) => {
+      sent.push([row.time, env.APP_ORIGIN]);
+      await new Promise((done) => setTimeout(done, 20));
+      return 201;
+    };
+    await Promise.all([service.remind(sender), service.remind(sender)]);
+    await service.remind(sender);
+    assert.deepEqual(sent, [["07:30", home]], "once, for the own address");
+  } finally {
+    web.closeAllConnections();
+    web.close();
+  }
+
   let clock = 0;
   const limit = limiter(2, 1000, () => clock);
   assert.equal((await limit.limit({ key: "a" })).success, true);
@@ -117,7 +202,7 @@ try {
   assert.equal((await limit.limit({ key: "b" })).success, true);
   clock = 1001;
   assert.equal((await limit.limit({ key: "a" })).success, true);
-  console.log("Home server: sync, groups, limits and restart verified");
+  console.log("Home server: app delivery, reminders, sync, groups, limits and restart verified");
 } finally {
   run.server.closeAllConnections();
   run.server.close();

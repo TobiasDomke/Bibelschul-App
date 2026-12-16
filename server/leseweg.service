@@ -1,6 +1,7 @@
 [Unit]
-Description=Leseweg: Geräte-Abgleich und Lesegruppen
-After=network.target
+Description=Leseweg: App, Geräte-Abgleich, Lesegruppen und Erinnerungen
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 ExecStart=/usr/bin/node /opt/leseweg/server.mjs
@@ -8,7 +9,11 @@ Environment=NODE_ENV=production
 Environment=PORT=8787
 Environment=LESEWEG_DB=/var/lib/leseweg/leseweg.db
 Environment=LESEWEG_MIGRATIONS=/opt/leseweg/migrations
-Environment=LESEWEG_ORIGINS=https://leseweg.pages.dev
+Environment=LESEWEG_APP=/opt/leseweg/app
+# Own address first, then the former one, which keeps working during the move.
+Environment=LESEWEG_ORIGINS=https://zenserver.tail41c8c5.ts.net,https://leseweg.pages.dev
+# Keys for reminders, created by scripts/deploy-server.sh and readable by root only.
+EnvironmentFile=/etc/leseweg.env
 DynamicUser=yes
 StateDirectory=leseweg
 StateDirectoryMode=0700
@@ -26,8 +31,10 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=yes
 LockPersonality=yes
 CapabilityBoundingSet=
-IPAddressDeny=any
-IPAddressAllow=localhost
+# Reminders go out to Apple, Google, Mozilla and Microsoft; nothing else on the
+# home network may be reached from here, except its DNS server.
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 fc00::/7 fe80::/10
+IPAddressAllow=localhost 192.168.178.1
 
 [Install]
 WantedBy=multi-user.target

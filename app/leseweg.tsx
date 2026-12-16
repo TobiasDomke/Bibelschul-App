@@ -100,6 +100,8 @@ import BackupControls from "./backup-controls";
 import InstallControls from "./install-controls";
 import PushControls from "./push-controls";
 import DeviceSyncControls from "./device-sync";
+import MoveNotice from "./move-notice";
+import { atFormerAddress } from "@/lib/service";
 import ReadingGroupsPanel from "./reading-groups";
 import {
   announceChange,
@@ -613,6 +615,9 @@ export default function Leseweg({
         </Select>
       </header>
       <main className="workspace">
+        {installation.standalone && status === "ready" && atFormerAddress() && (
+          <MoveNotice lang={lang} />
+        )}
         {installation.standalone && state && (
           <ChapterCorrection state={state} lang={lang} />
         )}

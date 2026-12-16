@@ -484,7 +484,7 @@ class _SharePlanCardState extends State<SharePlanCard> {
     }
 
     // A link: the phone camera opens the Leseweg page instead of showing raw text.
-    String link() => 'https://leseweg.pages.dev/#plan=${code()}';
+    String link() => '$groupsService/#plan=${code()}';
 
     return Panel(
       child: Gap(children: [

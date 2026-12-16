@@ -2299,3 +2299,48 @@ a:focus-visible {
     width: 100%;
   }
 }
+.move-notice {
+  padding: 22px;
+  margin-bottom: 24px;
+}
+.move-notice h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1.35rem;
+}
+.move-notice p {
+  margin: 10px 0;
+}
+.move-notice .primary {
+  margin-top: 8px;
+}
+.move-dialog {
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+.move-steps {
+  list-style: decimal;
+  padding-left: 1.3em;
+  display: grid;
+  gap: 20px;
+  line-height: 1.5;
+}
+.move-steps .code-display {
+  margin: 12px 0 6px;
+}
+.move-steps small {
+  display: block;
+  color: var(--muted-foreground);
+}
+.new-address {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.new-address a {
+  font-weight: 600;
+  color: var(--primary);
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}

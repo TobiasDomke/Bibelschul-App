@@ -1,20 +1,29 @@
 #!/bin/sh
-# Builds the home-server service (server/) and installs it over SSH.
+# Builds the web app and the home-server service and installs both over SSH.
 # Usage: scripts/deploy-server.sh user@host [ssh options …]
 # The database in /var/lib/leseweg is never touched, and nothing is deleted.
 set -eu
 cd "$(dirname "$0")/.."
 target="$1"
 shift
-mkdir -p .test-runtime/deploy/migrations
+npm run build
+mkdir -p .test-runtime/deploy/migrations .test-runtime/deploy/app
 node_modules/.bin/esbuild server/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=.test-runtime/deploy/server.mjs
 cp worker/migrations/*.sql .test-runtime/deploy/migrations/
 cp server/leseweg.service .test-runtime/deploy/
-COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 -czf - -C .test-runtime/deploy server.mjs leseweg.service migrations | ssh "$@" "$target" '
+# Files of earlier versions stay: an open app may still be loading them.
+cp -R dist/. .test-runtime/deploy/app/
+COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 -czf - -C .test-runtime/deploy server.mjs leseweg.service migrations app | ssh "$@" "$target" '
   set -eu
   command -v node >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs
   sudo mkdir -p /opt/leseweg
   sudo tar -xzf - -C /opt/leseweg --no-same-owner
+  # Keys for reminders: created once on the server, they never leave it.
+  sudo test -s /etc/leseweg.env || sudo node -e "
+    const { generateKeyPairSync } = require(\"node:crypto\");
+    const jwk = generateKeyPairSync(\"ec\", { namedCurve: \"prime256v1\" }).privateKey.export({ format: \"jwk\" });
+    const pub = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, \"base64url\"), Buffer.from(jwk.y, \"base64url\")]).toString(\"base64url\");
+    require(\"node:fs\").writeFileSync(\"/etc/leseweg.env\", \"VAPID_PUBLIC_KEY=\" + pub + \"\\nVAPID_PRIVATE_KEY=\" + jwk.d + \"\\n\", { mode: 0o600, flag: \"wx\" });"
   sudo install -m 644 /opt/leseweg/leseweg.service /etc/systemd/system/leseweg.service
   sudo systemctl daemon-reload
   sudo systemctl enable --quiet leseweg

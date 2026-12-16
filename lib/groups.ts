@@ -12,7 +12,7 @@ import {
 } from "./planner";
 import { readingPace } from "./pace";
 import { sessionsFor } from "./session-stats";
-import { newToken, ServiceError, serviceCall, type Call } from "./service";
+import { HOME, newToken, ServiceError, serviceCall, type Call } from "./service";
 import type { GroupAccess } from "./sync-merge";
 import type { ReadingState } from "./state";
 
@@ -369,4 +369,4 @@ export class ReadingGroups {
   }
 }
 export const inviteLink = (code: string) =>
-  `https://leseweg.pages.dev/#gruppe=${code}`;
+  `${HOME}/#gruppe=${code}`;

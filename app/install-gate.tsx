@@ -10,6 +10,8 @@ import BackupControls from "./backup-controls";
 import { linkedCode } from "@/lib/community";
 import { communityText } from "@/lib/community-i18n";
 import { fill } from "@/lib/plan-i18n";
+import { atFormerAddress } from "@/lib/service";
+import { NewAddress } from "./move-notice";
 export default function InstallGate({
   lang,
   state,
@@ -32,6 +34,34 @@ export default function InstallGate({
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const android = /Android/.test(navigator.userAgent);
+  // Nobody should install from the former address any more. An existing
+  // installation opens as an app and never sees this page.
+  if (atFormerAddress())
+    return (
+      <div className="install-landing">
+        <section className="panel install-intro">
+          <Smartphone size={30} />
+          <h1>{communityText(lang).moveTitle}</h1>
+          <p>{communityText(lang).moveGate}</p>
+          <NewAddress lang={lang} />
+          {invitation && (
+            <p className="notice">
+              {fill(communityText(lang).inviteGate, { code: invitation })}
+            </p>
+          )}
+        </section>
+        {state && (
+          <BackupControls
+            state={state}
+            lang={lang}
+            theme={theme}
+            busy={false}
+            exportOnly
+            onRestore={() => {}}
+          />
+        )}
+      </div>
+    );
   return (
     <div className="install-landing">
       <section className="panel install-intro">

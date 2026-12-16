@@ -205,4 +205,4 @@ String? parseGroupCode(String raw) {
 
 /// Link inside invitations and QR codes. Scanned with the phone camera it opens
 /// the Leseweg web page; inside the app the code is read from it.
-String groupInviteLink(String code) => 'https://leseweg.pages.dev/#gruppe=$code';
+String groupInviteLink(String code) => '$groupsService/#gruppe=$code';

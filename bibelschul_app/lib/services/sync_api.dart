@@ -144,4 +144,4 @@ String? parseRecoveryCode(String raw) {
 }
 
 /// QR content for linking a device; the phone camera opens the Leseweg page.
-String pairingLink(String code) => 'https://leseweg.pages.dev/#verbinden=$code';
+String pairingLink(String code) => '$groupsService/#verbinden=$code';

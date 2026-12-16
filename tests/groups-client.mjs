@@ -50,7 +50,7 @@ assert.equal(metricValue({ ...two, progress: undefined, chapters: 26 }, "progres
 
 // Real service: a friend joins, numbers update, two devices are one member.
 const db = openDatabase(":memory:", "worker/migrations");
-const service = createService({ db, origins: ["https://leseweg.pages.dev"] });
+const { handle: service } = createService({ db, origins: ["https://leseweg.pages.dev"] });
 const call = async (method, path, token, body) => {
   const response = await service(new Request("https://service.example" + path, { method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), "ip");
   const data = await response.json();

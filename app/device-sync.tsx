@@ -294,7 +294,7 @@ function Devices({
   );
 }
 
-function CreateDialog({
+export function CreateDialog({
   lang,
   onClose,
   onCreated,
@@ -532,7 +532,7 @@ function PairDialog({ lang, onClose }: { lang: Lang; onClose: () => void }) {
   );
 }
 
-function RecoveryDialog({
+export function RecoveryDialog({
   lang,
   code,
   onClose,

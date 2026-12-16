@@ -1,17 +1,19 @@
-// Leseweg service for the home server: device sync and reading groups.
+// Leseweg on the home server: the app itself, device sync, reading groups and
+// reminders.
 //
-// Runs the same request handlers as the Cloudflare worker (worker/sync.ts,
-// worker/groups.ts) on Node with a local SQLite file. It listens on localhost
-// only; Tailscale Funnel terminates HTTPS and forwards requests. Reminders
-// stay with the Cloudflare worker, so every other path is refused here.
+// Runs the same request handlers as the Cloudflare worker (worker/) on Node
+// with a local SQLite file. It listens on localhost only; Tailscale Funnel
+// terminates HTTPS and forwards requests. The former address may still use
+// sync and groups, but reminders belong to the address that created them.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { handleRequest, type Env } from "../worker/index";
+import { handleRequest, runScheduled, type Env } from "../worker/index";
 import { isGroupPath } from "../worker/groups";
 import { isSyncPath, MAX_SYNC_BODY } from "../worker/sync";
+import { loadApp, type AppFiles } from "./app-files";
 
 /** Enough for family, friends and a class; keeps strangers from filling the disk. */
 export const MAX_SELF_HOSTED_ACCOUNTS = 500;
@@ -101,24 +103,31 @@ export function limiter(limit: number, periodMs: number, now = Date.now) {
 
 export interface Options {
   db: DatabaseSync;
-  /** Web addresses of the app. The native app sends no Origin header. */
+  /**
+   * Web addresses of the app, its own address first. The native app sends no
+   * Origin header, and neither do browsers for a GET to the same address.
+   */
   origins: string[];
+  /** The built web app; without it only the service is available. */
+  app?: AppFiles;
+  vapid?: { publicKey: string; privateKey: string };
   now?: () => number;
 }
+const reminderPaths = ["/config", "/subscription", "/test"];
 
-export function createService({ db, origins, now = Date.now }: Options) {
+export function createService({ db, origins, app, vapid, now = Date.now }: Options) {
   const env = {
     DB: d1(db),
     API_LIMIT: limiter(20, 60_000, now),
     GROUP_LIMIT: limiter(60, 60_000, now),
     SYNC_LIMIT: limiter(120, 60_000, now),
-    VAPID_PUBLIC_KEY: "",
-    VAPID_PRIVATE_KEY: "",
+    VAPID_PUBLIC_KEY: vapid?.publicKey ?? "",
+    VAPID_PRIVATE_KEY: vapid?.privateKey ?? "",
   };
   const requests = limiter(600, 60_000, now);
   // A whole class may sit behind one school address.
   const creations = limiter(60, 3_600_000, now);
-  return async (request: Request, ip: string) => {
+  const handle = async (request: Request, ip: string) => {
     const origin = request.headers.get("Origin");
     const allowed = origin !== null && origins.includes(origin);
     const reply = (data: unknown, status: number) =>
@@ -133,7 +142,14 @@ export function createService({ db, origins, now = Date.now }: Options) {
       });
     const path = new URL(request.url).pathname;
     if (path === "/health" && request.method === "GET") return reply({ ok: true }, 200);
-    if (!isSyncPath(path) && !isGroupPath(path)) return reply({ error: "not_found" }, 404);
+    const reminder = reminderPaths.includes(path);
+    if (!isSyncPath(path) && !isGroupPath(path) && !reminder) {
+      const accept = request.headers.get("Accept-Encoding") ?? "";
+      return (
+        app?.(request.method, path, accept, request.headers.get("If-None-Match") ?? "") ??
+        reply({ error: "not_found" }, 404)
+      );
+    }
     if (!(await requests.limit({ key: ip })).success)
       return reply({ error: "rate_limited" }, 429);
     if (request.method === "POST" && (path === "/sync/account" || path === "/groups")) {
@@ -142,6 +158,10 @@ export function createService({ db, origins, now = Date.now }: Options) {
         return reply({ error: "capacity_reached" }, 503);
       if (!(await creations.limit({ key: ip })).success)
         return reply({ error: "rate_limited" }, 429);
+    }
+    if (reminder) {
+      if (origin !== null && origin !== origins[0]) return reply({ error: "origin_not_allowed" }, 403);
+      request.headers.set("Origin", origins[0]);
     }
     const response = await handleRequest(
       request,
@@ -153,6 +173,18 @@ export function createService({ db, origins, now = Date.now }: Options) {
       response.headers.set("Access-Control-Max-Age", "7200");
     return response;
   };
+  /** Sends due reminders; one run at a time, each minute. */
+  let sending = false;
+  const remind = async (sender?: Parameters<typeof runScheduled>[2]) => {
+    if (sending || !vapid) return;
+    sending = true;
+    try {
+      await runScheduled({ ...env, APP_ORIGIN: origins[0] } as unknown as Env, now(), sender);
+    } finally {
+      sending = false;
+    }
+  };
+  return { handle, remind };
 }
 
 /** Only the local proxy can connect, so its forwarded address is trustworthy. */
@@ -183,7 +215,7 @@ export function listen(options: Options, port: number, host = "127.0.0.1") {
     try {
       const ip = clientIp(incoming);
       const headers = new Headers();
-      for (const name of ["authorization", "content-type", "origin"]) {
+      for (const name of ["authorization", "content-type", "origin", "accept-encoding", "if-none-match"]) {
         const value = incoming.headers[name];
         if (typeof value === "string") headers.set(name, value);
       }
@@ -196,7 +228,7 @@ export function listen(options: Options, port: number, host = "127.0.0.1") {
         return;
       }
       await send(
-        await service(
+        await service.handle(
           new Request(new URL(incoming.url ?? "/", "http://leseweg.local"), {
             method,
             headers,
@@ -212,6 +244,11 @@ export function listen(options: Options, port: number, host = "127.0.0.1") {
       else outgoing.end();
     }
   });
+  const timer = setInterval(
+    () => void service.remind().catch((error) => console.error("reminders_failed", error?.name)),
+    60_000,
+  );
+  server.on("close", () => clearInterval(timer));
   server.requestTimeout = 60_000;
   server.headersTimeout = 15_000;
   server.maxConnections = 500;
@@ -223,10 +260,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.env.LESEWEG_DB ?? "leseweg.db",
     process.env.LESEWEG_MIGRATIONS ?? "migrations",
   );
-  const origins = (process.env.LESEWEG_ORIGINS ?? "https://leseweg.pages.dev")
+  const origins = (process.env.LESEWEG_ORIGINS ?? "http://localhost:8787")
     .split(",").map((value: string) => value.trim()).filter(Boolean);
   const port = Number(process.env.PORT ?? 8787);
-  const server = await listen({ db, origins }, port);
+  const { LESEWEG_APP, VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey } = process.env;
+  const app = LESEWEG_APP ? loadApp(LESEWEG_APP) : undefined;
+  const vapid = publicKey && privateKey ? { publicKey, privateKey } : undefined;
+  const server = await listen({ db, origins, app, vapid }, port);
   console.log(`Leseweg service on 127.0.0.1:${port}`);
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.once(signal, () => {

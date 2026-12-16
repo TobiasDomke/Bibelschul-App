@@ -1,7 +1,10 @@
-// Device sync and reading groups run on the home server (server/index.ts).
-// No credentials belong in frontend configuration.
-export const SERVICE_API =
-  import.meta.env?.VITE_SERVICE_API ?? "https://zenserver.tail41c8c5.ts.net";
+// The app, device sync, reading groups and reminders run on the home server
+// (server/index.ts). No credentials belong in frontend configuration.
+export const HOME = "https://zenserver.tail41c8c5.ts.net";
+export const SERVICE_API = import.meta.env?.VITE_SERVICE_API ?? HOME;
+/** The app's former address. It stays usable until its readers have moved. */
+export const atFormerAddress = () =>
+  globalThis.location?.hostname.endsWith("leseweg.pages.dev") ?? false;
 
 /** Error codes of the service, plus "offline" when it cannot be reached. */
 export class ServiceError extends Error {

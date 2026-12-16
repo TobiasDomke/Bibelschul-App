@@ -2,6 +2,16 @@
 // app (bibelschul_app/lib/i18n/app_texts.dart); German is the reference.
 import type { Lang } from "./languages";
 const de = {
+  moveTitle: "Leseweg ist umgezogen",
+  moveText: "Die App läuft jetzt auf einem eigenen Server. Hier kannst du weiterlesen, neue Versionen gibt es aber nur noch unter der neuen Adresse. Dein Stand zieht über dein Konto mit um.",
+  moveStart: "Jetzt umziehen",
+  moveAccountFirst: "Leg zuerst ein Konto an. Damit kommt dein Lesestand in die neue App.",
+  moveStep1: "Öffne diese Adresse im Browser (auf dem iPhone und iPad in Safari) und installiere Leseweg von dort:",
+  moveStep2: "Öffne die neue App, tippe auf „{link}“ und gib diesen Code ein:",
+  moveStep3: "Prüfe in der neuen App deinen Stand, schalte dort deine Erinnerung wieder ein und lösche dann diese alte App.",
+  copyAddress: "Adresse kopieren",
+  addressCopied: "Adresse kopiert.",
+  moveGate: "Leseweg gibt es jetzt unter einer neuen Adresse. Bitte installiere die App von dort:",
   syncTitle: "Konto & Geräte",
   syncSignedIn: "Angemeldet als {name}",
   syncIntroTitle: "Auf allen deinen Geräten gleich",
@@ -132,6 +142,16 @@ const de = {
   compareBy: "Vergleichen nach",
 };
 const en: typeof de = {
+  moveTitle: "Leseweg has moved",
+  moveText: "The app now runs on its own server. You can keep reading here, but new versions are only available at the new address. Your data moves along with your account.",
+  moveStart: "Move now",
+  moveAccountFirst: "Create an account first. It brings your reading into the new app.",
+  moveStep1: "Open this address in the browser (Safari on iPhone and iPad) and install Leseweg from there:",
+  moveStep2: "Open the new app, tap “{link}” and enter this code:",
+  moveStep3: "Check your data in the new app, turn your reminder on again there and then delete this old app.",
+  copyAddress: "Copy address",
+  addressCopied: "Address copied.",
+  moveGate: "Leseweg is now available at a new address. Please install the app from there:",
   syncTitle: "Account and devices",
   syncSignedIn: "Signed in as {name}",
   syncIntroTitle: "The same on all your devices",
@@ -262,6 +282,16 @@ const en: typeof de = {
   compareBy: "Compare by",
 };
 const ru: typeof de = {
+  moveTitle: "Leseweg переехал",
+  moveText: "Приложение теперь работает на собственном сервере. Здесь можно читать дальше, но новые версии будут только по новому адресу. Твои данные переедут вместе с аккаунтом.",
+  moveStart: "Переехать сейчас",
+  moveAccountFirst: "Сначала создай аккаунт. С ним твой прогресс попадёт в новое приложение.",
+  moveStep1: "Открой этот адрес в браузере (на iPhone и iPad — в Safari) и установи Leseweg оттуда:",
+  moveStep2: "Открой новое приложение, нажми «{link}» и введи этот код:",
+  moveStep3: "Проверь данные в новом приложении, снова включи там напоминание и затем удали это старое приложение.",
+  copyAddress: "Скопировать адрес",
+  addressCopied: "Адрес скопирован.",
+  moveGate: "Leseweg теперь находится по новому адресу. Установи приложение оттуда:",
   syncTitle: "Аккаунт и устройства",
   syncSignedIn: "Вход выполнен: {name}",
   syncIntroTitle: "Одинаково на всех твоих устройствах",
@@ -392,6 +422,16 @@ const ru: typeof de = {
   compareBy: "Сравнивать по",
 };
 const uk: typeof de = {
+  moveTitle: "Leseweg переїхав",
+  moveText: "Застосунок тепер працює на власному сервері. Тут можна читати далі, але нові версії будуть лише за новою адресою. Твої дані переїдуть разом з обліковим записом.",
+  moveStart: "Переїхати зараз",
+  moveAccountFirst: "Спочатку створи обліковий запис. З ним твій прогрес потрапить у новий застосунок.",
+  moveStep1: "Відкрий цю адресу в браузері (на iPhone та iPad — у Safari) і встанови Leseweg звідти:",
+  moveStep2: "Відкрий новий застосунок, натисни «{link}» і введи цей код:",
+  moveStep3: "Перевір дані в новому застосунку, знову ввімкни там нагадування і потім видали цей старий застосунок.",
+  copyAddress: "Скопіювати адресу",
+  addressCopied: "Адресу скопійовано.",
+  moveGate: "Leseweg тепер за новою адресою. Встанови застосунок звідти:",
   syncTitle: "Обліковий запис і пристрої",
   syncSignedIn: "Ви увійшли як {name}",
   syncIntroTitle: "Однаково на всіх твоїх пристроях",
