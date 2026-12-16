@@ -171,6 +171,15 @@ ReadingState mergeStates(ReadingState newer, ReadingState older, int newerChange
       sampled.addAll(s.chapters);
       merged.pace!.samples.add(s);
     }
+    // A unit still being measured on one device stays open, unless the other
+    // device has finished it.
+    final draft = older.pace!.draft;
+    if (draft != null &&
+        merged.pace!.draft == null &&
+        !(newer.adaptive?.finished.contains(draft.day) ?? false) &&
+        !(older.adaptive?.finished.contains(draft.day) ?? false)) {
+      merged.pace!.draft = draft;
+    }
   }
   merged.ops = [
     ...{...older.ops, ...merged.ops}

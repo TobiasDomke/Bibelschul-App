@@ -65,6 +65,27 @@ void main() {
     expect(merged.adaptive!.finished, contains(0));
   });
 
+  test('overlapping measurements keep every chapter; an open one stays open', () {
+    final base = prepareState(plan(), start);
+    final day = base.adaptive!.days[0];
+    ReadingState measured(List<int> chapters, int at) {
+      var s = act(base.copy(), {'action': 'timer', 'mode': 'start', 'day': 0}, at);
+      for (final id in chapters) {
+        s = act(s, {'action': 'chapter', 'chapter': id, 'done': true}, at + 60000);
+      }
+      return act(s, {'action': 'complete', 'day': 0, 'paceChoice': 'confirmed'}, at + 600000);
+    }
+
+    final merged = mergeStates(measured([day[0], day[1]], now + 1000), measured([day[0], day[2]], now), now + 601000);
+    expect(merged.done.keys, containsAll([day[0], day[1], day[2]]));
+    expect(isValidState(merged), isTrue);
+
+    final open = act(base.copy(), {'action': 'timer', 'mode': 'start', 'day': 0});
+    final paused = act(open, {'action': 'timer', 'mode': 'pause', 'day': 0}, now + 60000);
+    final other = act(base.copy(), {'action': 'chapter', 'chapter': day[0], 'done': true}, now + 120000);
+    expect(mergeStates(other, paused, now + 120000).pace!.draft, isNotNull);
+  });
+
   test('a new plan on one device replaces the old one; notes merge by id', () {
     final old = plan();
     final fresh = plan();

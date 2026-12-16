@@ -166,6 +166,16 @@ await Promise.all([phone.sync.syncNow(), tablet.sync.syncNow()]);
 await phone.sync.syncNow();
 for (const d of [phone, tablet]) for (const id of [later[6], later[7]]) assert.ok(d.done.includes(id));
 
+// An open measurement survives in both orders; a finished unit stays closed.
+{
+  const open = structuredClone(phone.record.state);
+  open.pace = { samples: [], draft: { day: 0, before: [], secondsBefore: 0 } };
+  const other = { ...structuredClone(open), pace: { samples: [], draft: null } };
+  assert.deepEqual(mergeStates(open, other, 1).pace.draft, open.pace.draft);
+  assert.deepEqual(mergeStates(other, open, 1).pace.draft, open.pace.draft);
+  other.adaptive.finished = [0];
+  assert.equal(mergeStates(other, open, 1).pace.draft, null);
+}
 // Both completed the same unit with the timer: one pace sample per chapter.
 const complete = (d) => {
   const day = d.record.state.adaptive.finished.includes(0) ? 1 : 0;

@@ -198,6 +198,16 @@ export function mergeStates(
       sample.chapters.forEach((id) => sampled.add(id));
       pace.samples.push(sample);
     }
+    // A unit still being measured on one device stays open, unless the other
+    // device has finished it.
+    const draft = older.pace.draft;
+    if (
+      draft &&
+      !pace.draft &&
+      !newer.adaptive?.finished.includes(draft.day) &&
+      !older.adaptive?.finished.includes(draft.day)
+    )
+      pace.draft = structuredClone(draft);
   }
   merged.ops = [...new Set([...older.ops, ...merged.ops])].slice(-20);
 
