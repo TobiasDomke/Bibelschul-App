@@ -50,9 +50,10 @@ export function syncErrorText(lang: Lang, code: string) {
 }
 function defaultDeviceName() {
   const agent = navigator.userAgent;
+  // An iPhone also calls itself "like Mac OS X", an iPad poses as a Mac.
+  if (/iPhone|iPod/.test(agent)) return "iPhone";
   if (/iPad/.test(agent) || (/Mac/.test(agent) && navigator.maxTouchPoints > 1))
     return "iPad";
-  if (/iPhone|iPod/.test(agent)) return "iPhone";
   if (/Android/.test(agent)) return /Mobile/.test(agent) ? "Android" : "Tablet";
   if (/Mac/.test(agent)) return "Mac";
   return /Windows/.test(agent) ? "Windows" : "Computer";
