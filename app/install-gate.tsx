@@ -7,6 +7,9 @@ import type { useInstallation } from "@/lib/installation";
 import type { useOffline } from "@/lib/offline";
 import InstallControls from "./install-controls";
 import BackupControls from "./backup-controls";
+import { linkedCode } from "@/lib/community";
+import { communityText } from "@/lib/community-i18n";
+import { fill } from "@/lib/plan-i18n";
 export default function InstallGate({
   lang,
   state,
@@ -22,7 +25,9 @@ export default function InstallGate({
 }) {
   const e = experienceText(lang),
     t = text(lang),
-    [failed, setFailed] = useState(false);
+    [failed, setFailed] = useState(false),
+    // The installed app has its own storage, so the code is shown to keep.
+    [invitation] = useState(() => linkedCode("gruppe"));
   const apple =
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -33,6 +38,11 @@ export default function InstallGate({
         <Smartphone size={30} />
         <h1>{e.install}</h1>
         <p>{e.installHelp}</p>
+        {invitation && (
+          <p className="notice">
+            {fill(communityText(lang).inviteGate, { code: invitation })}
+          </p>
+        )}
         {installation.prompt && (
           <button
             className="primary full"

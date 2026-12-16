@@ -2,9 +2,10 @@
 
 Installierbarer Bibelleseplan für eine Papierbibel. Die Anwendung läuft ohne
 ChatGPT, ohne Benutzerkonto und nach dem ersten vollständigen Laden auch ohne
-Internet. Jeder Browser bzw. jede installierte App speichert ihren eigenen Plan
-auf dem jeweiligen Gerät. Optionale Push-Erinnerungen benötigen zusätzlich einen
-Erinnerungsdienst und Internet; der Leseplan selbst benötigt keinen Server.
+Internet. Jeder Browser bzw. jede installierte App speichert den Plan auf dem
+jeweiligen Gerät. Wer möchte, verbindet mehrere Geräte über ein Konto oder liest
+in Gruppen; beides läuft über den Heimserver (siehe „Konto, Geräte und Gruppen“).
+Optionale Push-Erinnerungen benötigen zusätzlich einen Erinnerungsdienst.
 
 [Web-App öffnen und installieren](https://leseweg.pages.dev/) ·
 [Quellcode auf GitHub](https://github.com/TobiasDomke/Bibelschul-App)
@@ -256,7 +257,7 @@ aufbewahrt. Eine unbegrenzte Aufbewahrung ist keine garantierte PWA-Eigenschaft.
   parallele Fenster verlieren keine Kapiteländerungen. BroadcastChannel und
   Sichtbarkeitswechsel aktualisieren die Oberfläche.
 - Sprache und Darstellung liegen als Geräteeinstellungen in localStorage.
-- Es gibt keine automatische Synchronisierung. Regelmäßig eine Sicherung
+- Ohne Konto gibt es keine Synchronisierung. Dann regelmäßig eine Sicherung
   herunterladen, insbesondere vor Gerätewechsel, Löschen der App oder Websitedaten.
 - Ein exportierter laufender Timer wird in der Sicherung zum Exportzeitpunkt
   pausiert. In der geöffneten App läuft er weiter.
@@ -264,7 +265,8 @@ aufbewahrt. Eine unbegrenzte Aufbewahrung ist keine garantierte PWA-Eigenschaft.
   Push-Infrastruktur des Browsers. Sie funktionieren nicht vollständig offline.
   Der Kalenderexport bleibt eine separate Möglichkeit. Bei Planänderungen alte
   importierte Termine entfernen und den aktualisierten Kalender importieren.
-- Keine Analytik, externen Schriftarten oder Datenübertragung für Lesepläne.
+- Keine Analytik oder externen Schriftarten. Lesedaten verlassen das Gerät nur,
+  wenn jemand ein Konto anlegt oder einer Gruppe beitritt.
   Der Hosting-Anbieter erhält beim Abruf der App die üblichen HTTP-Anfragen.
 - Der alte ChatGPT-Lesestand wird nicht automatisch übernommen. Dieses Projekt
   greift bewusst nicht auf die bisherige Datenbank zu.
@@ -395,6 +397,38 @@ anfordern, dann den Link in der E-Mail öffnen und bestätigen. Die Anmeldung
 allein aktiviert noch keinen Monitor; anschließend den Status im
 UptimeRobot-Dashboard prüfen. E-Mail-Adresse, Aktivierungslinks und Zugangsdaten
 gehören nicht ins öffentliche Repository.
+
+## Konto, Geräte und Gruppen
+
+**Einstellungen › Konto & Geräte** hält mehrere Geräte auf demselben Stand,
+**Statistik › Lesegruppen** vergleicht Zahlen mit Freunden. Beides ist freiwillig,
+ohne E-Mail und Passwort.
+
+- **Abgleich:** nach jeder Änderung, beim Öffnen, bei Rückkehr der Verbindung und
+  alle 20 Sekunden, solange die App sichtbar ist. Eine geschlossene Web-App kann
+  auf iPhone und iPad nicht im Hintergrund abgleichen; sie holt es beim Öffnen nach.
+- **Zusammenführen:** Haben zwei Geräte getrennt gelesen, werden Kapitel, Zeiten und
+  Einheiten vereinigt; Einstellungen kommen vom zuletzt geänderten Gerät
+  (`lib/sync-merge.ts`, gleiche Regeln wie `bibelschul_app/lib/core/sync.dart`).
+- **Sicherheitskopien:** Vor jedem Zusammenführen bleibt der Gerätestand in IndexedDB
+  unter `before-sync` erhalten, der allererste dauerhaft unter `before-first-sync`.
+- **Gruppen:** Geteilt werden Name, Zahlen und das zuletzt gelesene Kapitel. Alle
+  Geräte eines Kontos sind in einer Gruppe dieselbe Person.
+
+Der Dienst (`server/index.ts`) verwendet dieselben Handler wie der Cloudflare Worker
+(`worker/sync.ts`, `worker/groups.ts`) mit einer SQLite-Datei. Er lauscht nur auf
+`127.0.0.1:8787`; Tailscale Funnel stellt ihn unter der Adresse in `lib/service.ts`
+per HTTPS bereit. Erinnerungen bleiben beim Worker. Bei einer neuen Adresse auch
+`connect-src` in `public/_headers` und `groupsService` in der nativen App ändern.
+
+```sh
+npm run server:deploy -- nutzer@server   # bauen, per SSH aufspielen, neu starten
+sudo tailscale funnel --bg 8787          # einmalig: öffentlich erreichbar machen
+```
+
+Programm: `/opt/leseweg`, Daten: `/var/lib/leseweg/leseweg.db`, Dienst: `leseweg`
+(`systemctl status leseweg`, `journalctl -u leseweg`). Es werden keine Lesedaten
+protokolliert. Grenzen: 500 Konten, 10 Geräte je Konto, 200 Mitglieder je Gruppe.
 
 ## Entwicklung
 

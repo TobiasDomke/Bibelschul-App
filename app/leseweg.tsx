@@ -13,6 +13,8 @@ import {
   Clock3,
   CalendarDays,
   Check,
+  Cloud,
+  CloudOff,
   CircleCheck,
   Play,
   Pause,
@@ -97,6 +99,19 @@ import { useOffline } from "@/lib/offline";
 import BackupControls from "./backup-controls";
 import InstallControls from "./install-controls";
 import PushControls from "./push-controls";
+import DeviceSyncControls from "./device-sync";
+import ReadingGroupsPanel from "./reading-groups";
+import {
+  announceChange,
+  deviceSync,
+  linkedCode,
+  readingGroups,
+  useAutomaticSync,
+  useDeviceSync,
+  useReadingGroups,
+} from "@/lib/community";
+import { communityText } from "@/lib/community-i18n";
+import { memberStats } from "@/lib/groups";
 import {
   bible52CurrentUnit,
   prepareState,
@@ -118,7 +133,15 @@ export default function Leseweg({
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState(""),
-    [tab, setTab] = useState(import.meta.env.DEV ? previewTab : "today"),
+    [tab, setTab] = useState(() =>
+      linkedCode("gruppe")
+        ? "stats"
+        : linkedCode("verbinden")
+          ? "settings"
+          : import.meta.env.DEV
+            ? previewTab
+            : "today",
+    ),
     [selected, setSelected] = useState<number | null>(null),
     [page, setPage] = useState(0),
     [now, setNow] = useState(Date.now()),
@@ -139,13 +162,18 @@ export default function Leseweg({
       installState.standalone || (import.meta.env.DEV && previewInstalled),
   };
   const e = experienceText(lang);
+  const sync = useDeviceSync();
+  const groups = useReadingGroups();
+  useAutomaticSync(installation.standalone);
   const backupHistory = useBackupStatus(state?.id ?? null);
   const [confirmPace, setConfirmPace] = useState(false);
   const chapterInventory = chaptersFor(state?.config);
   const sessions = state ? sessionsFor(state) : [];
   const chartValues = state ? dailySeconds(state, now) : {};
+  // With an account the reading already has a copy outside this device.
   const backupDue =
     !!state &&
+    !sync.account &&
     (sessions.length >= 3 ||
       (Object.keys(state.done).length > 0 &&
         now - dateAt(state.config.start).getTime() > 7 * 86400000)) &&
@@ -258,6 +286,7 @@ export default function Leseweg({
     setNewPlan(false);
     setError("");
     setMessage("");
+    deviceSync.changed();
   };
   const mutate = useCallback(
     async (op: Record<string, unknown>) => {
@@ -275,11 +304,8 @@ export default function Leseweg({
         stateRef.current = updated;
         setState(updated);
         setNow(Date.now());
-        if ("BroadcastChannel" in window) {
-          const channel = new BroadcastChannel("leseweg-updates");
-          channel.postMessage("changed");
-          channel.close();
-        }
+        announceChange();
+        deviceSync.changed();
         if (op.action === "create")
           navigator.storage?.persist?.().catch(() => {});
         return updated;
@@ -388,6 +414,22 @@ export default function Leseweg({
     if (s) setMessage("saved");
     return s;
   };
+  // The shared numbers follow the reading, not the running clock.
+  const planLabel = !state
+    ? ""
+    : fixed
+      ? "Bibelleseplan 52"
+      : `${p[state.config.scope ?? "bible"]} · ${p[state.config.order ?? "canonical"]}`;
+  const shared = useMemo(
+    () => (planState ? memberStats(planState, planLabel) : null),
+    [planState, planLabel, currentDate],
+  );
+  const inGroup = groups.groups.length > 0;
+  useEffect(() => {
+    if (!inGroup || !shared) return;
+    const timer = setTimeout(() => void readingGroups.push(shared), 3000);
+    return () => clearTimeout(timer);
+  }, [inGroup, shared]);
   const seconds = state && day ? daySeconds(state, day.index, now) : 0,
     running = state?.timer?.day === day?.index,
     dayDone = !!planState?.adaptive?.finished.includes(day?.index),
@@ -543,6 +585,16 @@ export default function Leseweg({
           </span>
           Leseweg<span className="brand-caption">{t.tagline}</span>
         </a>
+        {installation.standalone && sync.account && (
+          <button
+            className="icon-button sync-indicator"
+            aria-label={communityText(lang).syncTitle}
+            title={communityText(lang).syncTitle}
+            onClick={() => setTab("settings")}
+          >
+            {sync.error ? <CloudOff size={20} /> : <Cloud size={20} />}
+          </button>
+        )}
         <Select
           value={lang}
           disabled={busy || status !== "ready"}
@@ -654,6 +706,7 @@ export default function Leseweg({
               <p>{t.subtitle}</p>
               <p className="local-note">{t.localIntro}</p>
             </div>
+            {!state && <DeviceSyncControls lang={lang} setup />}
             {newPlan && (
               <button className="text-button" onClick={() => setNewPlan(false)}>
                 <X size={16} />
@@ -1286,6 +1339,13 @@ export default function Leseweg({
                   );
                 })}
               </div>
+              {shared && (
+                <ReadingGroupsPanel
+                  stats={shared}
+                  currentDate={currentDate}
+                  lang={lang}
+                />
+              )}
               {timeSummary && (
                 <ReadingTimeOverview summary={timeSummary} lang={lang} />
               )}
@@ -1447,6 +1507,8 @@ export default function Leseweg({
                 <h1>{t.settings}</h1>
               </div>
               <div className="settings-grid">
+                <div className="settings-stack">
+                <DeviceSyncControls lang={lang} />
                 <section className="panel settings-card">
                   <span className="section-icon">
                     <Bell size={22} />
@@ -1522,6 +1584,7 @@ export default function Leseweg({
                     <p className="fineprint">{t.calendarNote}</p>
                   </details>
                 </section>
+                </div>
                 <div className="settings-stack">
                   {fixed ? (
                     <section className="panel settings-card">

@@ -243,7 +243,8 @@ const Map<String, String> _de = {
   'groupsIntro':
       'Lest gemeinsam – als Klasse, Hauskreis oder mit Freunden. Ihr seht, wer wie viel gelesen hat, wer dranbleibt und wie schnell ihr lest. Das spornt an.',
   'groupsPrivacy':
-      'Geteilt werden nur Zahlen: gelesene Kapitel, Fortschritt, Serie, Lesezeit und Tempo – keine Notizen, keine Bibelstellen. In jeder Gruppe kannst du dich verbergen. Verlässt du eine Gruppe, werden deine Daten dort gelöscht.',
+      'Geteilt werden dein Name, deine Zahlen (Kapitel, Fortschritt, Serie, Lesezeit, Tempo) und das zuletzt gelesene Kapitel. In jeder Gruppe kannst du dich verbergen. Verlässt du eine Gruppe, werden deine Daten dort gelöscht.',
+  'currentlyAt': 'bei {passage}',
   'friendsHint': 'Für zwei, drei Freunde gründest du einfach eine kleine Gruppe und schickst ihnen den Code.',
   'createGroup': 'Gruppe gründen',
   'createTitle': 'Neue Lesegruppe',
@@ -541,7 +542,8 @@ const Map<String, String> _en = {
   'groupsIntro':
       'Read together – as a class, small group or with friends. You see who has read how much, who keeps going and how fast you read. That spurs you on.',
   'groupsPrivacy':
-      'Only numbers are shared: chapters read, progress, streak, reading time and speed – no notes, no passages. You can hide yourself in any group. When you leave a group, your data there is deleted.',
+      'Shared are your name, your numbers (chapters, progress, streak, reading time, pace) and the chapter you read last. You can hide yourself in any group. When you leave a group, your data there is deleted.',
+  'currentlyAt': 'at {passage}',
   'friendsHint': 'For two or three friends, simply create a small group and send them the code.',
   'createGroup': 'Create group',
   'createTitle': 'New reading group',
@@ -839,7 +841,8 @@ const Map<String, String> _ru = {
   'groupsIntro':
       'Читайте вместе – классом, домашней группой или с друзьями. Видно, кто сколько прочитал, кто держит темп и как быстро вы читаете. Это вдохновляет.',
   'groupsPrivacy':
-      'Передаются только цифры: прочитанные главы, прогресс, серия, время и темп чтения – без заметок и без мест Писания. В любой группе можно скрыться. Если выйти из группы, твои данные там удаляются.',
+      'Видны твоё имя, твои показатели (главы, прогресс, серия, время и темп чтения) и последняя прочитанная глава. В каждой группе можно скрыть себя. Если выйти из группы, твои данные там удаляются.',
+  'currentlyAt': 'сейчас: {passage}',
   'friendsHint': 'Для двух-трёх друзей просто создай маленькую группу и отправь им код.',
   'createGroup': 'Создать группу',
   'createTitle': 'Новая группа чтения',
@@ -1136,7 +1139,8 @@ const Map<String, String> _uk = {
   'groupsIntro':
       'Читайте разом – класом, домашньою групою або з друзями. Видно, хто скільки прочитав, хто тримає темп і як швидко ви читаєте. Це надихає.',
   'groupsPrivacy':
-      'Передаються лише цифри: прочитані розділи, поступ, серія, час і темп читання – без нотаток і без місць Писання. У будь-якій групі можна сховатися. Якщо вийти з групи, твої дані там видаляються.',
+      'Видно твоє ім’я, твої показники (розділи, прогрес, серія, час і темп читання) та останній прочитаний розділ. У кожній групі можна сховати себе. Якщо вийти з групи, твої дані там видаляються.',
+  'currentlyAt': 'зараз: {passage}',
   'friendsHint': 'Для двох-трьох друзів просто створи маленьку групу й надішли їм код.',
   'createGroup': 'Створити групу',
   'createTitle': 'Нова група читання',

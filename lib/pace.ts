@@ -200,6 +200,7 @@ export function readingPace(state: ReadingState | null) {
         ? (60 / 180) * (1 - confidence) + (seconds / words) * confidence
         : 60 / 180,
     chapters: ids.length,
+    words,
     seconds,
   };
 }

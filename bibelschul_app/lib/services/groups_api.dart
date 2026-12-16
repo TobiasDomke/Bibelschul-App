@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-/// Leseweg service (worker/index.ts + worker/groups.ts). Same address as the
-/// web app's reminder service; reading groups live next to it.
-const groupsService = 'https://leseweg-erinnerungen.tobidom01.workers.dev';
+/// Leseweg service on the home server (server/index.ts): reading groups and
+/// device sync. The web app uses the same address (lib/service.ts).
+const groupsService = 'https://zenserver.tail41c8c5.ts.net';
 
 /// Numbers a member shares with a group – never notes or passages.
 class MemberStats {
@@ -17,6 +17,7 @@ class MemberStats {
     required this.lastRead,
     required this.plan,
     this.progress,
+    this.current,
   });
   final int chapters, total, weekChapters, streak, minutes;
   final int? wpm;
@@ -26,6 +27,9 @@ class MemberStats {
   /// Share of the plan's text read, by words, in hundredths of a percent.
   /// Older app versions did not send it; then chapters are the fallback.
   final int? progress;
+
+  /// The chapter read last, as a language-neutral reference ("JHN 3").
+  final String? current;
 
   double get percent => progress != null ? progress! / 100 : (total == 0 ? 0 : chapters / total * 100);
 
@@ -39,6 +43,7 @@ class MemberStats {
         'lastRead': lastRead,
         'plan': plan,
         'progress': ?progress,
+        'current': ?current,
       };
 
   static MemberStats? fromJson(Object? raw) {
@@ -54,6 +59,7 @@ class MemberStats {
       lastRead: raw['lastRead'] as String?,
       plan: raw['plan'] as String? ?? '',
       progress: (raw['progress'] as num?)?.toInt(),
+      current: raw['current'] as String?,
     );
   }
 }

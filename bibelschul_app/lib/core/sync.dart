@@ -163,11 +163,13 @@ ReadingState mergeStates(ReadingState newer, ReadingState older, int newerChange
     ]..sort((a, b) => a.date.compareTo(b.date));
   }
   if (older.pace != null) {
-    String sampleKey(PaceSample s) => '${s.day}|${([...s.chapters]..sort()).join(',')}|${s.seconds}';
     merged.pace ??= PaceState(samples: [], draft: null);
-    final keys = {for (final s in merged.pace!.samples) sampleKey(s)};
+    // A chapter belongs to at most one sample, also when both devices read it.
+    final sampled = {for (final s in merged.pace!.samples) ...s.chapters};
     for (final s in older.pace!.samples) {
-      if (keys.add(sampleKey(s))) merged.pace!.samples.add(s);
+      if (s.chapters.any((id) => sampled.contains(id) || !merged.done.containsKey(id))) continue;
+      sampled.addAll(s.chapters);
+      merged.pace!.samples.add(s);
     }
   }
   merged.ops = [

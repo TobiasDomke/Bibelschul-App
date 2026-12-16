@@ -1,0 +1,33 @@
+[Unit]
+Description=Leseweg: Geräte-Abgleich und Lesegruppen
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/leseweg/server.mjs
+Environment=NODE_ENV=production
+Environment=PORT=8787
+Environment=LESEWEG_DB=/var/lib/leseweg/leseweg.db
+Environment=LESEWEG_MIGRATIONS=/opt/leseweg/migrations
+Environment=LESEWEG_ORIGINS=https://leseweg.pages.dev
+DynamicUser=yes
+StateDirectory=leseweg
+StateDirectoryMode=0700
+Restart=always
+RestartSec=3
+MemoryMax=512M
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

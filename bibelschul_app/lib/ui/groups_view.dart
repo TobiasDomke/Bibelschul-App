@@ -5,6 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../app/controller.dart';
 import '../app/groups.dart';
 import '../app/plan_view.dart';
+import '../app/reading_stats.dart';
 import '../core/languages.dart';
 import '../core/util.dart';
 import '../i18n/app_texts.dart';
@@ -409,6 +410,11 @@ class _GroupCard extends StatelessWidget {
     };
   }
 
+  String? _position(String? reference) {
+    final passage = reference == null ? null : referenceLabel(reference, bookNames(c.lang));
+    return passage == null ? null : fill(ui(c.lang)['currentlyAt'], {'passage': passage});
+  }
+
   String _lastRead(String? date) {
     final u = ui(c.lang);
     if (date == null) return u['neverRead'];
@@ -558,6 +564,7 @@ class _GroupCard extends StatelessWidget {
                         m.stats == null
                             ? u['noStats']
                             : [
+                                if (_position(m.stats!.current) case final position?) position,
                                 _lastRead(m.stats!.lastRead),
                                 if (m.stats!.streak >= 2) fill(u['valueDays'], {'n': m.stats!.streak}),
                               ].join(' · '),

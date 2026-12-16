@@ -27,8 +27,12 @@ const STAT_KEYS = [
   "lastRead",
   "plan",
 ] as const;
-/** Optional: share of the plan's text read, in hundredths of a percent (by words). */
-const OPTIONAL_STAT_KEYS = ["progress"] as const;
+/**
+ * Optional: share of the plan's text read, in hundredths of a percent (by
+ * words), and the chapter read last as a language-neutral reference ("JHN 3").
+ */
+const OPTIONAL_STAT_KEYS = ["progress", "current"] as const;
+const referencePattern = /^[1-3A-Z]{3} [1-9]\d{0,2}$/;
 // C0/C1 controls, line/paragraph separators and bidi overrides/isolates.
 const controlPattern = /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/u;
 
@@ -152,6 +156,10 @@ export function parseStats(value: unknown): string | null {
     !(s.wpm === null || int(s.wpm, 0, 2000)) ||
     !(s.lastRead === null || validDate(s.lastRead)) ||
     !(s.progress === undefined || int(s.progress, 0, 10000)) ||
+    !(
+      s.current === undefined ||
+      (typeof s.current === "string" && referencePattern.test(s.current))
+    ) ||
     plan === null
   )
     throw new GroupError("invalid_stats");
@@ -165,6 +173,7 @@ export function parseStats(value: unknown): string | null {
     lastRead: s.lastRead,
     plan,
     ...(s.progress === undefined ? {} : { progress: s.progress }),
+    ...(s.current === undefined ? {} : { current: s.current }),
   });
 }
 function parseVisible(value: unknown, fallback?: boolean) {

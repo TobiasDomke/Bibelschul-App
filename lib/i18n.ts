@@ -130,9 +130,9 @@ const rows = {
   ],
   localData: ["Deine Daten", "Твои данные", "Your data"],
   localDataSub: [
-    "Plan und Lesezeiten werden nur in diesem Browser bzw. dieser installierten App gespeichert. Es gibt keine automatische Synchronisierung zwischen Geräten.",
-    "План и время чтения хранятся только в этом браузере или установленном приложении. Автоматической синхронизации между устройствами нет.",
-    "Your plan and reading times are stored only in this browser or installed app. Devices do not sync automatically.",
+    "Plan und Lesezeiten liegen in diesem Browser bzw. dieser installierten App. Andere Geräte haben denselben Stand, wenn du sie unter „Konto & Geräte“ verbindest.",
+    "План и время чтения хранятся в этом браузере или установленном приложении. На других устройствах будет то же самое, если подключить их в разделе «Аккаунт и устройства».",
+    "Your plan and reading times are stored in this browser or installed app. Other devices show the same once you link them under “Account and devices”.",
   ],
   backupSave: [
     "Sicherung herunterladen",
