@@ -50,11 +50,26 @@ COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 -czf - -C .test-runtime/deplo
   sudo systemctl daemon-reload
   sudo systemctl enable --quiet leseweg
   sudo systemctl restart leseweg
+  restarts() { systemctl show --property=NRestarts --value leseweg; }
+  before=$(restarts)
+  deadline=$(($(date +%s) + 120))
   sudo systemctl enable --quiet leseweg-backup.timer
   sudo systemctl restart leseweg-backup.timer
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -fsS -m 2 http://127.0.0.1:8787/health 2>/dev/null; then echo " Leseweg läuft"; exit 0; fi
+  # A slow start is fine, it takes longer with every version. After a crash
+  # systemd starts the service again and counts it; twice is a real failure.
+  echo "Dienst startet, das kann bis zu 120 Sekunden dauern …"
+  until curl -fsS -m 2 http://127.0.0.1:8787/health 2>/dev/null; do
+    problem=""
+    if [ "$(restarts)" -ge "$((before + 2))" ]; then
+      problem="der Dienst ist beim Start zweimal abgestürzt"
+    elif [ "$(date +%s)" -ge "$deadline" ]; then
+      problem="der Dienst hat nicht innerhalb von 120 Sekunden geantwortet"
+    fi
+    if [ -n "$problem" ]; then
+      sudo journalctl -u leseweg -n 30 --no-pager || true
+      echo "Die neuen Dateien sind schon aufgespielt, aber $problem." >&2
+      exit 1
+    fi
     sleep 1
   done
-  sudo journalctl -u leseweg -n 30 --no-pager
-  exit 1'
+  echo " Leseweg läuft"'
