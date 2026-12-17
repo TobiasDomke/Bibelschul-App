@@ -7,7 +7,7 @@ jeweiligen Gerät. Wer möchte, verbindet mehrere Geräte über ein Konto oder l
 in Gruppen; beides läuft über den Heimserver (siehe „Konto, Geräte und Gruppen“).
 Optionale Push-Erinnerungen benötigen zusätzlich einen Erinnerungsdienst.
 
-[Web-App öffnen und installieren](https://leseweg.pages.dev/) ·
+[Web-App öffnen und installieren](https://zenserver.tail41c8c5.ts.net/) ·
 [Quellcode auf GitHub](https://github.com/TobiasDomke/Bibelschul-App)
 
 ## Funktionen
@@ -101,7 +101,19 @@ Datumsanzeigen, Kalender- und Statistikexport sowie Push-Nachrichten.
 Die Auswahl bleibt auf dem Gerät gespeichert und wird in Sicherungen übernommen.
 Neue Nutzer mit ukrainischer Browsersprache erhalten automatisch Ukrainisch.
 
-## GitHub und Cloudflare Pages
+## Wo die App läuft
+
+Seit dem 17. Dezember 2026 liefert der Heimserver die App selbst aus, samt
+Abgleich, Gruppen und Erinnerungen: <https://zenserver.tail41c8c5.ts.net/>.
+Eine neue Version veröffentlicht `npm run server:deploy -- nutzer@server`
+(siehe „Konto, Geräte und Gruppen“). Server- und Tailnet-Name nicht ändern, sonst
+ändert sich die Adresse und damit der Speicher aller installierten Apps.
+
+Die frühere Adresse `leseweg.pages.dev` bleibt als Wegweiser bestehen: Bereits
+installierte Apps laufen dort weiter und führen mit Konto und Code zur neuen
+Adresse (`app/move-notice.tsx`). Der folgende Abschnitt beschreibt sie.
+
+## GitHub und Cloudflare Pages (frühere Adresse)
 
 Dieses Repository enthält den vollständigen Quellcode, lokale Bilder, Kapitelgewichte,
 Tests und das Lockfile. Lesedaten werden ausschließlich auf den Geräten der Nutzer
@@ -418,15 +430,18 @@ ohne E-Mail und Passwort.
 Der Dienst (`server/index.ts`) verwendet dieselben Handler wie der Cloudflare Worker
 (`worker/sync.ts`, `worker/groups.ts`) mit einer SQLite-Datei. Er lauscht nur auf
 `127.0.0.1:8787`; Tailscale Funnel stellt ihn unter der Adresse in `lib/service.ts`
-per HTTPS bereit. Erinnerungen bleiben beim Worker. Bei einer neuen Adresse auch
-`connect-src` in `public/_headers` und `groupsService` in der nativen App ändern.
+per HTTPS bereit. Er liefert auch die gebaute App aus (`server/app-files.ts`, Header
+aus `public/_headers`) und verschickt jede Minute fällige Erinnerungen. Die Schlüssel
+dafür entstehen beim ersten Aufspielen in `/etc/leseweg.env` und bleiben dort; gehen
+sie verloren, müssen alle ihre Erinnerung neu einschalten. Installationen von der
+früheren Adresse nutzen für Erinnerungen weiter den Cloudflare Worker.
 
 ```sh
-npm run server:deploy -- nutzer@server   # bauen, per SSH aufspielen, neu starten
+npm run server:deploy -- nutzer@server   # App und Dienst bauen, aufspielen, neu starten
 sudo tailscale funnel --bg 8787          # einmalig: öffentlich erreichbar machen
 ```
 
-Programm: `/opt/leseweg`, Daten: `/var/lib/leseweg/leseweg.db`, Dienst: `leseweg`
+Programm: `/opt/leseweg`, App: `/opt/leseweg/app`, Daten: `/var/lib/leseweg/leseweg.db`, Dienst: `leseweg`
 (`systemctl status leseweg`, `journalctl -u leseweg`). Es werden keine Lesedaten
 protokolliert. Grenzen: 500 Konten, 10 Geräte je Konto, 200 Mitglieder je Gruppe.
 
