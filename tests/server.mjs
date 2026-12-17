@@ -120,31 +120,39 @@ try {
     old.prepare("INSERT INTO sync_accounts VALUES ('a', 'Test', 'h', '{}', 7, 1, 1)").run();
     return old;
   };
-  const stateOf = (file) => {
+  const opened = (file) => {
     const db = openDatabase(file, "worker/migrations");
     try {
-      assert.equal(db.prepare("SELECT revision FROM sync_accounts").get().revision, 7);
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM applied_migrations").get().n, 4);
-      return db.prepare("SELECT key, value FROM server_state").all().map((row) => ({ ...row }));
+      const state = Object.fromEntries(db.prepare("SELECT key, value FROM server_state").all().map((row) => [row.key, row.value]));
+      return { ...state, revision: db.prepare("SELECT revision FROM sync_accounts").get().revision };
     } finally {
       db.close();
     }
   };
   const old = join(dir, "old.db");
   (await threeMigrations(old)).close();
-  const [state, ...more] = stateOf(old);
-  assert.equal(state.key, "epoch");
-  assert.match(state.value, /^[0-9a-f]{32}$/);
-  assert.notEqual(state.value, epoch);
-  assert.deepEqual(more, []);
-  assert.deepEqual(stateOf(old), [state]);
-  // The restore script may create the table before the migration runs.
+  const upgraded = opened(old);
+  assert.match(upgraded.epoch, /^[0-9a-f]{32}$/);
+  assert.notEqual(upgraded.epoch, epoch);
+  assert.deepEqual(upgraded, { epoch: upgraded.epoch, revisions: `${upgraded.epoch} 0`, revision: 7 });
+  assert.deepEqual(opened(old), upgraded, "unchanged by a restart");
+  // The restore script may create the table before the migration runs. After
+  // each restore the revisions continue above all earlier ones, once.
   const restored = join(dir, "restored.db");
-  const copy = await threeMigrations(restored);
-  copy.exec("CREATE TABLE IF NOT EXISTS server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  copy.prepare("INSERT OR REPLACE INTO server_state VALUES ('epoch', ?)").run("f".repeat(32));
-  copy.close();
-  assert.deepEqual(stateOf(restored), [{ key: "epoch", value: "f".repeat(32) }]);
+  (await threeMigrations(restored)).close();
+  let highest = Math.floor(Date.now() / 1000) * 1000 - 1;
+  for (const letter of ["e", "f"]) {
+    const copy = new DatabaseSync(restored);
+    copy.exec("CREATE TABLE IF NOT EXISTS server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    copy.prepare("INSERT OR REPLACE INTO server_state VALUES ('epoch', ?)").run(letter.repeat(32));
+    copy.close();
+    const first = opened(restored);
+    assert.ok(first.revision > highest && Number.isSafeInteger(first.revision));
+    assert.deepEqual(first, { epoch: letter.repeat(32), revisions: `${letter.repeat(32)} ${first.revision}`, revision: first.revision });
+    assert.deepEqual(opened(restored), first, "raised only once");
+    highest = first.revision;
+  }
 
   // Creating accounts is limited per address, not per device.
   const from = (ip) => ({ "X-Forwarded-For": ip });

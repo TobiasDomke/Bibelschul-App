@@ -51,6 +51,7 @@ interface AccountData {
   updated_at: number;
   data: string | null;
   epoch?: string | null;
+  revisions?: string | null;
 }
 
 export function isSyncPath(path: string) {
@@ -190,13 +191,14 @@ async function accountData(db: D1Database, accountId: string) {
   if (!row) throw new SyncError("not_linked", 404);
   return row;
 }
-/** The account's data together with the epoch, if this database has one. */
+/** The account's data together with what the database knows about restores. */
 async function accountState(db: D1Database, accountId: string) {
   try {
     const row = await db
       .prepare(
         `SELECT revision, updated_at, data,
-        (SELECT value FROM server_state WHERE key = 'epoch') AS epoch
+        (SELECT value FROM server_state WHERE key = 'epoch') AS epoch,
+        (SELECT value FROM server_state WHERE key = 'revisions') AS revisions
         FROM sync_accounts WHERE id = ?`,
       )
       .bind(accountId)
@@ -208,6 +210,11 @@ async function accountState(db: D1Database, accountId: string) {
     if (!/no such table.*server_state/.test(String(error))) throw error;
   }
   return accountData(db, accountId);
+}
+/** Whether a backup was restored after a device was given this revision. */
+function restoredSince(since: number, { revision, epoch, revisions }: AccountData) {
+  const [counted, first] = (revisions ?? "").split(" ");
+  return !!epoch && counted === epoch && since < Number(first) && revision >= Number(first);
 }
 /** Device rows whose account is gone would block the token from linking again. */
 function orphanCleanup(db: D1Database, tokenHash: string) {
@@ -463,10 +470,16 @@ async function route(
         .bind(now, tokenHash)
         .run();
       const row = await accountState(db, account.account_id);
+      const restored = since !== null && restoredSince(Number(since), row);
+      // Apps that send no epoch would give up their reading for the backup.
+      // They show "update" and keep it; after updating they merge.
+      if (restored && !url.searchParams.has("epoch"))
+        throw new SyncError("update", 409);
       return [
         {
           account: accountView(account),
           ...(row.epoch ? { epoch: row.epoch } : {}),
+          ...(restored ? { restored } : {}),
           revision: row.revision,
           updatedAt: row.updated_at,
           ...(since !== null && Number(since) === row.revision

@@ -46,6 +46,8 @@ export type SyncMeta = {
   builtOn?: BuiltOn;
   /** Plans this device has known, the one it uses last. */
   plans?: string[];
+  /** A restore was noticed and what came of it is not on the server yet. */
+  restored?: boolean;
   /** changed-at of the reading at the last successful exchange. */
   clean: number;
   syncedAt: number;
@@ -96,7 +98,8 @@ const wasRestored = (meta: SyncMeta, answer: Record<string, any>) => {
   const epoch = epochOf(answer);
   return (
     meta.revision >= 0 &&
-    (answer.revision < meta.revision ||
+    (answer.restored === true ||
+      answer.revision < meta.revision ||
       (!!epoch && !!meta.epoch && epoch !== meta.epoch))
   );
 };
@@ -128,6 +131,8 @@ const agreed = (
     plans: [...plans].slice(-20),
   };
 };
+const content = (doc: SyncDocument) =>
+  encodeDocument({ ...doc, changedAt: 0, builtOn: undefined });
 /**
  * The server's version and the one on this device become one.
  *
@@ -143,8 +148,10 @@ function reconcile(
   remote: SyncDocument,
   answer: Record<string, any>,
 ): SyncDocument {
+  // The answer to an own upload got lost: there is nothing to merge.
+  if (content(mine) === content(remote)) return remote;
   const dirty = changedAt !== meta.clean;
-  if (!wasRestored(meta, answer))
+  if (!wasRestored(meta, answer) && !meta.restored)
     return dirty ? mergeDocuments(mine, remote) : remote;
   const epoch = epochOf(answer);
   // Within one epoch a smaller revision proves nothing: the copy was put back
@@ -280,13 +287,15 @@ export class DeviceSync {
       const known = await this.meta();
       let answer = await this.call(
         "GET",
-        known.revision < 0 ? "/sync" : `/sync?since=${known.revision}`,
+        known.revision < 0
+          ? "/sync"
+          : `/sync?since=${known.revision}&epoch=${known.epoch ?? ""}`,
         token,
       );
       // The same number in a restored database is not the same version.
       if (answer.data === undefined && wasRestored(known, answer))
         answer = await this.call("GET", "/sync", token);
-      await this.receive(answer);
+      if (!(await this.receive(answer, known))) continue;
       // Upload what is on the device now, including changes made meanwhile.
       const current = await this.transaction(() => null);
       const meta = current.meta!;
@@ -310,7 +319,11 @@ export class DeviceSync {
             }),
           },
         );
-        await this.patch({ revision: saved.revision, clean: current.changedAt });
+        await this.patch({
+          revision: saved.revision,
+          clean: current.changedAt,
+          restored: undefined,
+        });
       } catch (error) {
         // Another device was faster: fetch its version and merge again.
         if (error instanceof ServiceError && error.code === "conflict") continue;
@@ -324,22 +337,42 @@ export class DeviceSync {
     throw new ServiceError("conflict");
   }
 
-  /** Merges the server's version into the reading as it is right now. */
-  private async receive(answer: Record<string, any>) {
+  /**
+   * Merges the server's version into the reading as it is right now. Reading,
+   * epoch and revision are stored together, so the app may end at any moment:
+   * either nothing has happened yet, or the result waits for its upload. False
+   * if another window has synced since [known]; the answer is outdated then.
+   */
+  private async receive(answer: Record<string, any>, known?: SyncMeta) {
+    let outdated = false;
+    const changedSince = (meta: SyncMeta) =>
+      (outdated =
+        !!known &&
+        (known.revision !== meta.revision || known.epoch !== meta.epoch));
     if (typeof answer.data !== "string") {
-      await this.transaction(({ state, meta }) => ({
-        meta: { ...meta!, ...agreed({ state, meta: meta! }, answer) },
-      }));
-      return;
+      await this.transaction(({ state, meta }) =>
+        changedSince(meta!)
+          ? null
+          : {
+              meta: {
+                ...meta!,
+                ...agreed({ state, meta: meta! }, answer),
+                // An empty account in the backup: what is here must go there.
+                ...(wasRestored(meta!, answer)
+                  ? { clean: -1, restored: true }
+                  : {}),
+              },
+            },
+      );
+      return !outdated;
     }
     const remote = decodeDocument(answer.data);
     let replaced = false;
     await this.transaction((current) => {
       const meta = current.meta!;
+      if (changedSince(meta)) return null;
       const mine = documentOf(current);
       const merged = reconcile({ ...current, meta }, mine, remote, answer);
-      const content = (doc: SyncDocument) =>
-        encodeDocument({ ...doc, changedAt: 0, builtOn: undefined });
       const same = content(merged) === content(remote);
       // A real merge is a new version that the other devices still need.
       const changedAt = same
@@ -354,10 +387,13 @@ export class DeviceSync {
           ...extras(merged),
           ...agreed({ ...current, meta }, answer, remote, merged.state),
           clean: same ? changedAt : -1,
+          restored:
+            !same && (meta.restored || wasRestored(meta, answer)) || undefined,
         },
       };
     });
     if (replaced) this.applied();
+    return !outdated;
   }
   private async finish(account: SyncAccount) {
     const syncedAt = this.now();
@@ -389,6 +425,7 @@ export class DeviceSync {
         // Revisions count per account; nothing is known about this one yet.
         epoch: undefined,
         builtOn: undefined,
+        restored: undefined,
         clean: -1,
         removed: false,
       });
@@ -454,6 +491,7 @@ export class DeviceSync {
         revision: -1,
         epoch: undefined,
         builtOn: undefined,
+        restored: undefined,
         clean: dirty ? -1 : current.changedAt,
         groups: remote?.groups ?? current.meta!.groups,
         removed: false,
