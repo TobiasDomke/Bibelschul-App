@@ -6,7 +6,8 @@ import { digest, readLimitedText, tokenPattern, type Env } from "./index";
 // linked with a short-lived pairing code and a recovery code restores access.
 // A device is identified by the hash of its installation token. The server
 // stores one opaque JSON document per account; the client merges, and the
-// revision number gives optimistic concurrency.
+// revision number gives optimistic concurrency. Restoring a backup turns the
+// revision back; the database's epoch tells devices about it (server_state).
 
 type SyncEnv = Env & { SYNC_LIMIT?: RateLimit };
 
@@ -16,6 +17,7 @@ const RECOVERY_LENGTH = 24;
 const pairingPattern = new RegExp(`^[${CODE_ALPHABET}]{${PAIRING_LENGTH}}$`);
 const recoveryPattern = new RegExp(`^[${CODE_ALPHABET}]{${RECOVERY_LENGTH}}$`);
 const deviceIdPattern = /^[0-9a-f]{24}$/;
+const epochPattern = /^[0-9a-f]{32}$/;
 export const PAIRING_TTL = 10 * 60 * 1000;
 export const MAX_DEVICES = 10;
 export const MAX_ACCOUNTS = 20000;
@@ -48,13 +50,14 @@ interface AccountData {
   revision: number;
   updated_at: number;
   data: string | null;
+  epoch?: string | null;
 }
 
 export function isSyncPath(path: string) {
   return path === "/sync" || path.startsWith("/sync/");
 }
 
-function randomHex(bytes: number) {
+export function randomHex(bytes: number) {
   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
@@ -186,6 +189,25 @@ async function accountData(db: D1Database, accountId: string) {
     .first<AccountData>();
   if (!row) throw new SyncError("not_linked", 404);
   return row;
+}
+/** The account's data together with the epoch, if this database has one. */
+async function accountState(db: D1Database, accountId: string) {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT revision, updated_at, data,
+        (SELECT value FROM server_state WHERE key = 'epoch') AS epoch
+        FROM sync_accounts WHERE id = ?`,
+      )
+      .bind(accountId)
+      .first<AccountData>();
+    if (row) return row;
+  } catch (error) {
+    // Only a missing table means "no epoch"; devices must not mistake another
+    // failure for that.
+    if (!/no such table.*server_state/.test(String(error))) throw error;
+  }
+  return accountData(db, accountId);
 }
 /** Device rows whose account is gone would block the token from linking again. */
 function orphanCleanup(db: D1Database, tokenHash: string) {
@@ -440,10 +462,11 @@ async function route(
         .prepare("UPDATE sync_devices SET last_seen = ? WHERE token_hash = ?")
         .bind(now, tokenHash)
         .run();
-      const row = await accountData(db, account.account_id);
+      const row = await accountState(db, account.account_id);
       return [
         {
           account: accountView(account),
+          ...(row.epoch ? { epoch: row.epoch } : {}),
           revision: row.revision,
           updatedAt: row.updated_at,
           ...(since !== null && Number(since) === row.revision
@@ -460,20 +483,35 @@ async function route(
       )
         throw new SyncError("invalid_request");
       const data = parseData(body.data);
+      // A backup may have been restored since the device fetched this revision.
+      // In the address, because servers without an epoch ignore it there.
+      const epoch = url.searchParams.get("epoch");
+      if (epoch !== null && !epochPattern.test(epoch))
+        throw new SyncError("invalid_request");
       const account = await requireLinked(db, tokenHash);
       const [saved] = await db.batch([
         db
           .prepare(
             `UPDATE sync_accounts SET data = ?, revision = revision + 1, updated_at = ?
-            WHERE id = ? AND revision = ?`,
+            WHERE id = ? AND revision = ?${
+              epoch === null
+                ? ""
+                : " AND ? = (SELECT value FROM server_state WHERE key = 'epoch')"
+            }`,
           )
-          .bind(data, now, account.account_id, body.baseRevision),
+          .bind(
+            data,
+            now,
+            account.account_id,
+            body.baseRevision,
+            ...(epoch === null ? [] : [epoch]),
+          ),
         db
           .prepare("UPDATE sync_devices SET last_seen = ? WHERE token_hash = ?")
           .bind(now, tokenHash),
       ]);
-      const row = await accountData(db, account.account_id);
-      if (!saved.meta.changes)
+      if (!saved.meta.changes) {
+        const row = await accountData(db, account.account_id);
         return [
           {
             error: "conflict",
@@ -483,7 +521,12 @@ async function route(
           },
           409,
         ];
-      return [{ revision: row.revision, updatedAt: row.updated_at }];
+      }
+      // Not read back: another device may have uploaded the next one already,
+      // and this device must not believe that it knows that version.
+      return [
+        { revision: (body.baseRevision as number) + 1, updatedAt: now },
+      ];
     }
     throw notAllowed;
   }

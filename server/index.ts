@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { handleRequest, runScheduled, type Env } from "../worker/index";
 import { isGroupPath } from "../worker/groups";
-import { isSyncPath, MAX_SYNC_BODY } from "../worker/sync";
+import { isSyncPath, MAX_SYNC_BODY, randomHex } from "../worker/sync";
 import { loadApp, type AppFiles } from "./app-files";
 
 /** Enough for family, friends and a class; keeps strangers from filling the disk. */
@@ -77,6 +77,10 @@ export function openDatabase(file: string, migrations: string) {
       throw error;
     }
   }
+  // Created once and then kept; restoring a backup sets a new one.
+  db.prepare("INSERT OR IGNORE INTO server_state (key, value) VALUES ('epoch', ?)").run(
+    randomHex(16),
+  );
   return db;
 }
 

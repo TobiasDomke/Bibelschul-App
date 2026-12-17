@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
+import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 await build({
   entryPoints: ["server/index.ts", "lib/sync.ts", "lib/sync-merge.ts", "lib/service.ts", "lib/actions.ts", "lib/local-storage.ts", "lib/planner.ts", "lib/adaptive.ts"],
   outdir: ".test-runtime/sync",
@@ -24,7 +29,8 @@ const { today, bible52Units } = await load("lib/planner");
 const { prepareState } = await load("lib/adaptive");
 
 const db = openDatabase(":memory:", "worker/migrations");
-const { handle: service } = createService({ db, origins: ["https://leseweg.pages.dev"] });
+const serve = (db) => createService({ db, origins: ["https://leseweg.pages.dev"] }).handle;
+let service = serve(db);
 const uuid = () => crypto.randomUUID();
 const start = today("Europe/Berlin");
 let online = true;
@@ -305,9 +311,452 @@ const both = mergeStates(ticked(b), ticked(a), Date.now());
 assert.equal(Object.keys(both.done).length, 2);
 assert.ok(isValidState(both));
 
+// An older backup of the server is restored: no device may lose its reading.
+{
+  const dir = await mkdtemp(join(tmpdir(), "leseweg-restore-"));
+  const main = service;
+  let files = 0;
+  const newFile = () => join(dir, `${files++}.db`);
+  const newEpoch = (copy) => {
+    copy.exec("CREATE TABLE IF NOT EXISTS server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    copy.prepare("INSERT OR REPLACE INTO server_state VALUES ('epoch', ?)").run(randomBytes(16).toString("hex"));
+  };
+  /** A server of its own, with several devices of one account in one plan. */
+  const world = async (...names) => {
+    let live = openDatabase(newFile(), "worker/migrations");
+    service = serve(live);
+    const devices = [];
+    for (const name of names) {
+      const d = await device(name);
+      if (!devices.length) {
+        d.plan();
+        assert.ok(await d.sync.createAccount("Tobias", name));
+      } else assert.equal(await d.sync.join({ code: (await devices[0].sync.pairingCode()).code }, name), "done");
+      devices.push(d);
+    }
+    const unread = devices[0].record.state.adaptive.days.flat();
+    const row = () => live.prepare("SELECT revision, data FROM sync_accounts").get();
+    return {
+      devices,
+      unread,
+      row,
+      stored: () => decodeDocument(row().data).state,
+      backup() {
+        const file = newFile();
+        live.exec(`VACUUM INTO '${file}'`);
+        return file;
+      },
+      /** Same steps as the restore script: put the copy in place, new epoch. */
+      async restore(backup, change = newEpoch) {
+        live.close();
+        const file = newFile();
+        await copyFile(backup, file);
+        const copy = new DatabaseSync(file);
+        change(copy);
+        copy.close();
+        live = openDatabase(file, "worker/migrations");
+        service = serve(live);
+      },
+      close: () => live.close(),
+    };
+  };
+  const sync = async (...devices) => {
+    for (const d of devices) assert.equal(await d.sync.syncNow(), true, `${d.name}: ${d.sync.view.error}`);
+  };
+  const sorted = (ids) => [...ids].sort((a, b) => a - b);
+  const untick = (d, chapter) => d.act({ action: "chapter", chapter, done: false });
+  /** Corrected reading time: the former measurement must not come back. */
+  const measure = (d, minutes) => d.act({ action: "correct", day: 0, minutes });
+  const seconds = (d) => d.record.state.logs.reduce((n, l) => n + l.seconds, 0);
+  const failures = [];
+  const scenario = async (name, run) => {
+    try {
+      await run();
+    } catch (error) {
+      failures.push(`${name}: ${error.message.split("\n").slice(0, 3).join(" ")}`);
+    }
+  };
+
+  await scenario("two devices with 4 chapters, backup with 1", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    await sync(phone, tablet);
+    const backup = w.backup();
+    for (const id of w.unread.slice(1, 4)) {
+      phone.read(id);
+      await sync(phone, tablet);
+    }
+    const before = structuredClone(phone.record.state);
+    await w.restore(backup);
+    await sync(phone, tablet, phone);
+    for (const d of w.devices) assert.deepEqual(d.record.state, before);
+    assert.deepEqual(w.stored(), before);
+    const { revision } = w.row();
+    await sync(phone, tablet, phone, tablet);
+    assert.equal(w.row().revision, revision, "no endless uploads");
+    // From now on everything is as usual, removing a tick included.
+    untick(tablet, w.unread[3]);
+    await sync(tablet, phone);
+    assert.deepEqual(phone.done, sorted(w.unread.slice(0, 3)));
+    w.close();
+  });
+
+  for (const ahead of [0, 1])
+    await scenario(`revision after the restore ${ahead ? "higher than" : "equal to"} the known one`, async () => {
+      const w = await world("iPhone", "iPad", "Mac");
+      const [phone, tablet, mac] = w.devices;
+      phone.read(w.unread[0]);
+      await sync(phone, tablet, mac);
+      const backup = w.backup();
+      for (const id of w.unread.slice(1, 4)) {
+        phone.read(id);
+        await sync(phone);
+      }
+      await sync(tablet);
+      await w.restore(backup);
+      // The Mac has not seen those chapters and uploads others meanwhile.
+      const others = w.unread.slice(4, 7 + ahead);
+      for (const id of others) {
+        mac.read(id);
+        await sync(mac);
+      }
+      assert.equal(w.row().revision, phone.record.meta.revision + ahead);
+      await sync(phone, tablet, mac);
+      for (const d of w.devices) assert.deepEqual(d.done, sorted([...w.unread.slice(0, 4), ...others]), d.name);
+      assert.equal(Object.keys(w.stored().done).length, 7 + ahead);
+      w.close();
+    });
+
+  await scenario("unsent changes; corrections and removed ticks stay as they are", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    phone.read(w.unread[1]);
+    measure(phone, 60);
+    await sync(phone, tablet);
+    const backup = w.backup();
+    untick(phone, w.unread[1]);
+    measure(phone, 10);
+    await sync(phone, tablet);
+    phone.read(w.unread[2]);
+    const before = structuredClone(phone.record.state);
+    await w.restore(backup);
+    await sync(phone, tablet);
+    for (const d of w.devices) {
+      assert.deepEqual(d.record.state, before, d.name);
+      assert.equal(seconds(d), 600);
+    }
+    w.close();
+  });
+
+  await scenario("both devices have unsent changes", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    await sync(phone, tablet);
+    const backup = w.backup();
+    phone.read(w.unread[1]);
+    await sync(phone, tablet);
+    phone.read(w.unread[2]);
+    tablet.read(w.unread[3]);
+    await w.restore(backup);
+    await sync(phone, tablet, phone);
+    for (const d of w.devices) assert.deepEqual(d.done, sorted(w.unread.slice(0, 4)), d.name);
+    w.close();
+  });
+
+  await scenario("a device that was offline for a long time", async () => {
+    const w = await world("iPhone", "iPad", "Mac");
+    const [phone, tablet, mac] = w.devices;
+    phone.read(w.unread[0]);
+    phone.read(w.unread[1]);
+    measure(phone, 60);
+    await sync(phone, tablet, mac);
+    untick(phone, w.unread[1]);
+    measure(phone, 10);
+    await sync(phone);
+    const backup = w.backup();
+    const saved = structuredClone(phone.record.state);
+    phone.read(w.unread[2]);
+    await sync(phone);
+    const latest = structuredClone(phone.record.state);
+    await w.restore(backup);
+    // The backup is newer than this device: taken over like any newer version.
+    await sync(tablet);
+    assert.deepEqual(tablet.record.state, saved);
+    await sync(phone);
+    assert.deepEqual(phone.record.state, latest);
+    // This one returns after the others have repaired the server.
+    await sync(mac, tablet);
+    assert.deepEqual(mac.record.state, latest);
+    assert.deepEqual(tablet.record.state, latest);
+    w.close();
+  });
+
+  for (const first of ["the device with the new plan", "a device still on the old plan"])
+    await scenario(`new plan after the backup, first online: ${first}`, async () => {
+      const w = await world("iPhone", "iPad");
+      const [phone, tablet] = w.devices;
+      phone.read(w.unread[0]);
+      await sync(phone, tablet);
+      const backup = w.backup();
+      phone.plan({ amount: 30 });
+      const fresh = phone.record.state.adaptive.days.flat();
+      phone.read(fresh[0]);
+      await sync(phone);
+      phone.read(fresh[1]);
+      await sync(phone);
+      const before = structuredClone(phone.record.state);
+      await w.restore(backup);
+      if (first.startsWith("a device")) {
+        tablet.read(w.unread[1]);
+        await sync(tablet);
+      }
+      await sync(phone, tablet);
+      for (const d of w.devices) assert.deepEqual(d.record.state, before, d.name);
+      w.close();
+    });
+
+  await scenario("new plan of a device that had not stored an epoch", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    await sync(phone, tablet);
+    const backup = w.backup();
+    phone.read(w.unread[1]);
+    await sync(phone, tablet);
+    phone.plan({ amount: 30 });
+    await sync(phone);
+    phone.read(phone.record.state.adaptive.days[0][0]);
+    await sync(phone);
+    const before = structuredClone(phone.record.state);
+    delete phone.record.meta.epoch;
+    delete phone.record.meta.builtOn;
+    await w.restore(backup);
+    await sync(phone, tablet);
+    for (const d of w.devices) assert.deepEqual(d.record.state, before, d.name);
+    w.close();
+  });
+
+  await scenario("a new plan made on the restored state is a choice and wins", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    await sync(phone, tablet);
+    const backup = w.backup();
+    phone.read(w.unread[1]);
+    await sync(phone);
+    await w.restore(backup);
+    tablet.plan({ amount: 45 });
+    await sync(tablet, phone);
+    assert.deepEqual(phone.record.state, tablet.record.state);
+    w.close();
+  });
+
+  await scenario("restored between download and upload", async () => {
+    const w = await world("iPhone", "iPad", "Mac");
+    const [phone, tablet, mac] = w.devices;
+    phone.read(w.unread[0]);
+    await sync(phone, tablet, mac);
+    const backup = w.backup();
+    phone.read(w.unread[1]);
+    await sync(phone);
+    phone.read(w.unread[2]);
+    let once = true;
+    // In this process all devices would share one lock and wait for each other.
+    Object.defineProperty(navigator, "locks", { value: undefined, configurable: true });
+    phone.before = async (method) => {
+      if (method !== "PUT" || !once) return;
+      once = false;
+      await w.restore(backup);
+      mac.read(w.unread[3]);
+      await sync(mac);
+      assert.equal(w.row().revision, phone.record.meta.revision, "the number alone looks right");
+    };
+    await sync(phone, tablet, mac).finally(() => delete navigator.locks);
+    assert.equal(once, false);
+    for (const d of w.devices) assert.deepEqual(d.done, sorted(w.unread.slice(0, 4)), d.name);
+    w.close();
+  });
+
+  await scenario("connection lost right after noticing the restore", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    await sync(phone, tablet);
+    const backup = w.backup();
+    phone.read(w.unread[1]);
+    await sync(phone, tablet);
+    await w.restore(backup);
+    phone.before = (method) => {
+      if (method === "PUT") throw new ServiceError("offline");
+    };
+    assert.equal(await phone.sync.syncNow(), false);
+    phone.before = null;
+    await sync(phone, tablet);
+    for (const d of w.devices) assert.deepEqual(d.done, sorted(w.unread.slice(0, 2)), d.name);
+    assert.equal(Object.keys(w.stored().done).length, 2);
+    w.close();
+  });
+
+  await scenario("restored twice", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    await sync(phone, tablet);
+    const first = w.backup();
+    phone.read(w.unread[1]);
+    await sync(phone, tablet);
+    await w.restore(first);
+    await sync(phone);
+    phone.read(w.unread[2]);
+    await sync(phone);
+    const second = w.backup();
+    untick(phone, w.unread[2]);
+    await sync(phone);
+    await w.restore(second);
+    await sync(tablet, phone, tablet);
+    for (const d of w.devices) assert.deepEqual(d.done, sorted(w.unread.slice(0, 2)), d.name);
+    w.close();
+  });
+
+  await scenario("backup from before the first upload", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    await sync(phone, tablet);
+    await w.restore(w.backup(), (copy) => {
+      newEpoch(copy);
+      copy.exec("UPDATE sync_accounts SET data = NULL, revision = 0");
+    });
+    await sync(tablet, phone);
+    for (const d of w.devices) assert.deepEqual(d.done, [w.unread[0]], d.name);
+    assert.deepEqual(w.stored(), phone.record.state);
+    w.close();
+  });
+
+  await scenario("a device that has not stored an epoch yet", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    const forget = (d) => {
+      delete d.record.meta.epoch;
+      delete d.record.meta.builtOn;
+    };
+    phone.read(w.unread[0]);
+    phone.read(w.unread[1]);
+    await sync(phone, tablet);
+    const backup = w.backup();
+    // The first epoch is only remembered: a removed tick still arrives.
+    forget(tablet);
+    untick(phone, w.unread[1]);
+    await sync(phone, tablet);
+    assert.deepEqual(tablet.done, [w.unread[0]]);
+    assert.match(tablet.record.meta.epoch, /^[0-9a-f]{32}$/);
+    phone.read(w.unread[2]);
+    await sync(phone, tablet);
+    // A smaller revision is enough to notice the restore.
+    forget(tablet);
+    await w.restore(backup);
+    await sync(tablet, phone);
+    for (const d of w.devices) for (const id of [w.unread[0], w.unread[2]]) assert.ok(d.done.includes(id), d.name);
+    w.close();
+  });
+
+  await scenario("a version of an older app carries no origin: nothing read is lost", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    await sync(phone, tablet);
+    const backup = w.backup();
+    phone.read(w.unread[1]);
+    await sync(phone);
+    await w.restore(backup);
+    // What an app before this change uploads: no epoch, no origin.
+    const { builtOn, ...plain } = JSON.parse(w.row().data);
+    plain.state.done[w.unread[2]] = start;
+    plain.changedAt++;
+    const old = await service(
+      new Request("https://service.example/sync", {
+        method: "PUT",
+        headers: { Authorization: "Bearer " + tablet.record.meta.token, "Content-Type": "application/json" },
+        body: JSON.stringify({ baseRevision: w.row().revision, data: JSON.stringify(plain) }),
+      }),
+      "alt",
+    );
+    assert.equal(old.status, 200);
+    await sync(phone, tablet);
+    for (const d of w.devices) assert.deepEqual(d.done, sorted(w.unread.slice(0, 3)), d.name);
+    w.close();
+  });
+
+  await scenario("a server that knows no epoch", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    /** The service before this change: no epoch in answers, parameter unknown. */
+    const old = () => {
+      const current = service;
+      service = async (request, ip) => {
+        const url = new URL(request.url);
+        url.searchParams.delete("epoch");
+        const response = await current(new Request(url, request), ip);
+        const { epoch, ...data } = await response.json();
+        return Response.json(data, { status: response.status });
+      };
+    };
+    old();
+    for (const d of w.devices) {
+      delete d.record.meta.epoch;
+      delete d.record.meta.builtOn;
+    }
+    phone.read(w.unread[0]);
+    phone.read(w.unread[1]);
+    await sync(phone, tablet);
+    const backup = w.backup();
+    untick(phone, w.unread[1]);
+    await sync(phone, tablet);
+    assert.deepEqual(tablet.done, [w.unread[0]]);
+    assert.equal(tablet.record.meta.epoch, undefined);
+    phone.read(w.unread[2]);
+    await sync(phone, tablet);
+    await w.restore(backup, () => {});
+    old();
+    await sync(phone, tablet);
+    for (const d of w.devices) for (const id of [w.unread[0], w.unread[2]]) assert.ok(d.done.includes(id), d.name);
+    w.close();
+  });
+
+  await scenario("normal operation: the newer version still replaces the older one", async () => {
+    const w = await world("iPhone", "iPad");
+    const [phone, tablet] = w.devices;
+    phone.read(w.unread[0]);
+    phone.read(w.unread[1]);
+    measure(phone, 60);
+    await sync(phone, tablet);
+    untick(phone, w.unread[1]);
+    measure(phone, 10);
+    await sync(phone, tablet);
+    assert.deepEqual(tablet.record.state, phone.record.state);
+    assert.equal(seconds(tablet), 600);
+    phone.plan({ amount: 30 });
+    await sync(phone, tablet);
+    assert.deepEqual(tablet.record.state, phone.record.state);
+    assert.deepEqual(tablet.done, []);
+    w.close();
+  });
+
+  service = main;
+  await rm(dir, { recursive: true, force: true });
+  assert.deepEqual(failures, [], "restoring a backup");
+}
+
 // Documents survive encoding; damaged ones are refused.
 const doc = { state: phone.record.state, notes: [note], changedAt: 5, groups: access, previousSeconds: 60 };
 assert.deepEqual(decodeDocument(encodeDocument(doc)), doc);
+const origin = { ...doc, builtOn: { ["a".repeat(32)]: 3 } };
+assert.deepEqual(decodeDocument(encodeDocument(origin)), origin);
+for (const builtOn of [{}, [], "x", { a: 1 }, { ["a".repeat(32)]: "3" }])
+  assert.deepEqual(decodeDocument(encodeDocument({ ...doc, builtOn })), doc, "an unusable origin is ignored");
 for (const raw of ["", "{}", '{"app":"leseweg-sync","version":2,"changedAt":1}', encodeDocument({ ...doc, state: { ...doc.state, timer: { day: -1, startedAt: 0 } } })])
   assert.throws(() => decodeDocument(raw), /sync/);
 assert.equal(parseCode("https://leseweg.pages.dev/#gruppe=ABCD-EFGH"), "ABCD-EFGH");
@@ -348,4 +797,4 @@ assert.equal(raw["changed-at"], 2);
 assert.deepEqual(raw.sync, { token: "x" });
 await assert.rejects(syncTransaction(() => { throw Error("boom"); }), /boom/);
 assert.deepEqual((await syncTransaction(() => null)).state, changed);
-console.log("Device sync: pairing, merging, races, plan choice, sign-out and storage verified");
+console.log("Device sync: pairing, merging, races, plan choice, restored backups, sign-out and storage verified");
