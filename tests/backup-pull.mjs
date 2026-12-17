@@ -465,6 +465,15 @@ try {
     assert.deepEqual(lines(launchLog).map((line) => line.split(" ")[0]), ["bootout", "bootstrap"]);
     assert.equal(mac.run().status, 0);
 
+    // A first installation notes the time and shows one notification.
+    rmSync(join(mac.base, "Status/installiert"));
+    for (let i = 0; i < 2; i++) {
+      assert.equal(mac.install().status, 0);
+      const age = Date.now() / 1000 - Number(readFileSync(join(mac.base, "Status/installiert"), "utf8"));
+      assert.ok(age >= 0 && age < 60);
+      assert.deepEqual(lines(notes), ["Sicherungen vom Heimserver landen ab jetzt automatisch auf diesem Mac."]);
+    }
+
     assert.notEqual(mac.install("kein-server").status, 0);
     assert.notEqual(mac.install("leser@unbekannt.test", join(mac.home, ".ssh/schluessel")).status, 0);
     assert.notEqual(mac.install("leser@server.test", "/gibt/es/nicht").status, 0);
