@@ -4,10 +4,12 @@ import {
   CloudOff,
   Copy,
   KeyRound,
+  Laptop,
   Link2,
   LogOut,
   RefreshCw,
   Smartphone,
+  Tablet,
   Trash2,
   UserPlus,
   X,
@@ -30,7 +32,13 @@ import {
 import { text, locales, type Lang } from "@/lib/i18n";
 import { fill } from "@/lib/plan-i18n";
 import { parseCode, parseRecoveryCode } from "@/lib/service";
-import type { PlanChoice, SyncDevice } from "@/lib/sync";
+import {
+  outdatedDevices,
+  type NameTaken,
+  type OnDuplicate,
+  type PlanChoice,
+  type SyncDevice,
+} from "@/lib/sync";
 import ConfirmDialog, { type Confirmation } from "./confirm-dialog";
 
 export function syncErrorText(lang: Lang, code: string) {
@@ -57,6 +65,30 @@ function defaultDeviceName() {
   if (/Android/.test(agent)) return /Mobile/.test(agent) ? "Android" : "Tablet";
   if (/Mac/.test(agent)) return "Mac";
   return /Windows/.test(agent) ? "Windows" : "Computer";
+}
+
+/** "vor 5 Minuten", "gestern", and the date for anything older than a week. */
+function since(value: number, lang: Lang) {
+  const minutes = Math.round((Date.now() - value) / 60000);
+  if (minutes < 2) return communityText(lang).justNow;
+  const relative = new Intl.RelativeTimeFormat(locales[lang], {
+    numeric: "auto",
+  });
+  if (minutes < 60) return relative.format(-minutes, "minute");
+  if (minutes < 24 * 60)
+    return relative.format(-Math.round(minutes / 60), "hour");
+  if (minutes < 7 * 24 * 60)
+    return relative.format(-Math.round(minutes / 1440), "day");
+  return new Date(value).toLocaleDateString(locales[lang], {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+function DeviceIcon({ name }: { name: string }) {
+  if (/ipad|tablet/i.test(name)) return <Tablet size={18} />;
+  if (/mac|windows|computer|laptop|pc/i.test(name)) return <Laptop size={18} />;
+  return <Smartphone size={18} />;
 }
 
 /** Account and devices: create the account, link devices, see who is linked. */
@@ -104,6 +136,7 @@ export default function DeviceSyncControls({
       {!account ? (
         <>
           <h2>{c.syncIntroTitle}</h2>
+          {sync.removed && <p className="notice">{c.syncRemoved}</p>}
           <p className="muted">{c.syncIntro}</p>
           <button
             className="primary full"
@@ -160,7 +193,7 @@ export default function DeviceSyncControls({
           >
             <summary>{c.syncDevices}</summary>
             {showDevices && (
-              <Devices lang={lang} time={time} onConfirm={setConfirm} />
+              <Devices lang={lang} onConfirm={setConfirm} />
             )}
           </details>
           <details className="method">
@@ -245,11 +278,9 @@ export default function DeviceSyncControls({
 
 function Devices({
   lang,
-  time,
   onConfirm,
 }: {
   lang: Lang;
-  time: (value: number) => string;
   onConfirm: (value: Confirmation) => void;
 }) {
   const c = communityText(lang),
@@ -260,15 +291,46 @@ function Devices({
     [],
   );
   useEffect(load, [load, account?.devices]);
+  // This device first, then the ones used last.
+  const sorted = [...(devices ?? [])].sort(
+    (a, b) => Number(b.me) - Number(a.me) || b.lastSeen - a.lastSeen,
+  );
+  const outdated = outdatedDevices(sorted);
   return (
+    <>
+    {outdated.length > 0 && (
+      <button
+        className="secondary"
+        onClick={() =>
+          onConfirm({
+            title: fill(c.devicesTidy, { count: outdated.length }),
+            body: c.devicesTidyText,
+            action: async () => {
+              for (const device of outdated)
+                await deviceSync.removeDevice(device.id);
+              load();
+            },
+          })
+        }
+      >
+        {fill(c.devicesTidy, { count: outdated.length })}
+      </button>
+    )}
     <ul className="device-list">
-      {devices?.map((device) => (
+      {sorted.map((device) => (
         <li key={device.id}>
-          <Smartphone size={18} />
+          <DeviceIcon name={device.name} />
           <span>
             {device.name}
-            {device.me && ` (${c.syncThisShort})`}
-            <small>{fill(c.syncLastSeen, { time: time(device.lastSeen) })}</small>
+            <small>
+              {device.me
+                ? c.syncThisShort
+                : Date.now() - device.lastSeen < 60_000
+                  ? c.activeNow
+                  : fill(c.syncLastSeen, {
+                      time: since(device.lastSeen, lang),
+                    })}
+            </small>
           </span>
           {!device.me && (
             <button
@@ -291,6 +353,7 @@ function Devices({
         </li>
       ))}
     </ul>
+    </>
   );
 }
 
@@ -371,8 +434,24 @@ function LinkDialog({ lang, onClose }: { lang: Lang; onClose: () => void }) {
     [device, setDevice] = useState(defaultDeviceName),
     [recovery, setRecovery] = useState(false),
     [error, setError] = useState(""),
+    [twin, setTwin] = useState<NameTaken | null>(null),
     [choice, setChoice] = useState<PlanChoice | null>(null);
   useEffect(clearLinkedCode, []);
+  const join = async (onDuplicate: OnDuplicate) => {
+    setError("");
+    const parsed = recovery ? parseRecoveryCode(code) : parseCode(code);
+    if (!parsed) return setError(c.syncCodeInvalid);
+    const result = await deviceSync.join(
+      recovery ? { recoveryCode: parsed } : { code: parsed },
+      device,
+      onDuplicate,
+    );
+    setTwin(null);
+    if (result === "done") onClose();
+    else if (!result) setError(syncErrorText(lang, deviceSync.view.error));
+    else if ("lastSeen" in result) setTwin(result);
+    else setChoice(result);
+  };
   const close = () => {
     if (sync.running) return;
     if (choice) void deviceSync.cancelJoin();
@@ -388,10 +467,21 @@ function LinkDialog({ lang, onClose }: { lang: Lang; onClose: () => void }) {
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent>
-        <DialogTitle>{choice ? c.syncChooseTitle : c.syncLink}</DialogTitle>
+        <DialogTitle>
+          {choice
+            ? c.syncChooseTitle
+            : twin
+              ? fill(c.twinTitle, { name: twin.name })
+              : c.syncLink}
+        </DialogTitle>
         <DialogDescription>
           {choice
             ? fill(c.syncChooseText, choice)
+            : twin
+              ? fill(c.twinText, {
+                  name: twin.name,
+                  time: since(twin.lastSeen, lang),
+                })
             : recovery
               ? c.syncLinkRecoveryHelp
               : c.syncLinkHelp}
@@ -413,21 +503,29 @@ function LinkDialog({ lang, onClose }: { lang: Lang; onClose: () => void }) {
               {c.syncKeepDevice}
             </button>
           </div>
+        ) : twin ? (
+          <div className="dialog-choices">
+            <button
+              className="primary"
+              disabled={sync.running}
+              onClick={() => void join("replace")}
+            >
+              {c.twinSame}
+            </button>
+            <button
+              className="secondary"
+              disabled={sync.running}
+              onClick={() => void join("rename")}
+            >
+              {c.twinOther}
+            </button>
+          </div>
         ) : (
           <form
             className="dialog-form"
-            onSubmit={async (event) => {
+            onSubmit={(event) => {
               event.preventDefault();
-              setError("");
-              const parsed = recovery ? parseRecoveryCode(code) : parseCode(code);
-              if (!parsed) return setError(c.syncCodeInvalid);
-              const result = await deviceSync.join(
-                recovery ? { recoveryCode: parsed } : { code: parsed },
-                device,
-              );
-              if (result === "done") onClose();
-              else if (result) setChoice(result);
-              else setError(syncErrorText(lang, deviceSync.view.error));
+              void join("ask");
             }}
           >
             <label htmlFor="sync-code">

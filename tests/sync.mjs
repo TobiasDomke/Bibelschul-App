@@ -251,6 +251,47 @@ assert.equal(res.status, 200, "Same account: just returns");
 assert.equal(res.data.account.devices, 2);
 assert.equal(rows("SELECT * FROM sync_pairings").length, 1, "Not consumed by an already linked device");
 // URL forms.
+// The same device again replaces its earlier entry instead of adding one.
+{
+  const owner = newToken(), again = newToken(), third = newToken(), old = newToken();
+  await call("/sync/account", "POST", { name: "Liste", deviceName: "iPhone" }, owner);
+  const join = async (token, onDuplicate, deviceName = "iPhone", pairing) => {
+    const code = pairing ?? (await call("/sync/pair", "POST", undefined, owner)).data.code;
+    return { code, ...(await call("/sync/join", "POST", { code, deviceName, ...(onDuplicate ? { onDuplicate } : {}) }, token)) };
+  };
+  const names = async (token) => (await call("/sync/devices", "GET", undefined, token)).data.devices.map((d) => d.name).sort();
+  // Asking reveals the twin, changes nothing and leaves the code valid.
+  const asked = await join(again, "ask", " iphone ");
+  assert.equal(asked.status, 409);
+  assert.equal(asked.data.error, "name_taken");
+  assert.equal(asked.data.name, "iPhone");
+  assert.equal(typeof asked.data.lastSeen, "number");
+  assert.deepEqual(await names(owner), ["iPhone"]);
+  // A further device gets a number, also when asked for twice.
+  assert.equal((await join(again, "rename", "iPhone", asked.code)).data.account.deviceName, "iPhone 2");
+  assert.equal((await join(third, "rename")).data.account.deviceName, "iPhone 3");
+  // Older app versions are added as before.
+  assert.equal((await join(old)).status, 200);
+  assert.deepEqual(await names(owner), ["iPhone", "iPhone", "iPhone 2", "iPhone 3"]);
+  // A wrong code never removes anything.
+  const before = await names(owner);
+  assert.equal((await join(newToken(), "replace", "iPhone", "AAAA-AAAA")).status, 404);
+  assert.deepEqual(await names(owner), before);
+  const fresh = newToken();
+  assert.equal((await join(fresh, "replace")).status, 200);
+  assert.deepEqual(await names(fresh), ["iPhone", "iPhone 2", "iPhone 3"]);
+  assert.equal((await call("/sync", "GET", undefined, owner)).data.error, "not_linked");
+  assert.equal((await call("/sync/join", "POST", { code: "AAAA-AAAA", deviceName: "x", onDuplicate: "y" }, newToken())).data.error, "invalid_request");
+  // A full account still takes a reinstalled device.
+  for (let i = 4; i <= 10; i++) {
+    const { code } = (await call("/sync/pair", "POST", undefined, fresh)).data;
+    assert.equal((await call("/sync/join", "POST", { code, deviceName: "iPhone", onDuplicate: "rename" }, newToken())).status, 200);
+  }
+  const { code } = (await call("/sync/pair", "POST", undefined, fresh)).data;
+  assert.equal((await call("/sync/join", "POST", { code, deviceName: "iPad", onDuplicate: "ask" }, newToken())).data.error, "too_many_devices");
+  assert.equal((await call("/sync/join", "POST", { code, deviceName: "iPhone 10", onDuplicate: "replace" }, newToken())).status, 200);
+  await call("/sync/account", "DELETE", undefined, fresh);
+}
 res = await call("/sync/join", "POST", { code: `https://leseweg.pages.dev/#verbinden=${pairing2}`, deviceName: "Laptop" }, laptop);
 assert.equal(res.status, 200);
 assert.equal(res.data.account.devices, 3);

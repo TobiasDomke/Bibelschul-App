@@ -16,9 +16,21 @@ import { CreateDialog, RecoveryDialog, syncErrorText } from "./device-sync";
 /** At the former address only: takes the reader to the new one, data included. */
 export default function MoveNotice({ lang }: { lang: Lang }) {
   const c = communityText(lang),
-    { account } = useDeviceSync();
+    { account, removed } = useDeviceSync();
   const [step, setStep] = useState<"create" | "move" | null>(null),
     [recovery, setRecovery] = useState("");
+  // The new app took this one's place in the account: nothing left to do here.
+  if (removed && !account)
+    return (
+      <section className="notice move-notice">
+        <h2>
+          <Truck size={20} />
+          {c.moveTitle}
+        </h2>
+        <p>{c.moveDone}</p>
+        <NewAddress lang={lang} />
+      </section>
+    );
   return (
     <section className="notice move-notice">
       <h2>

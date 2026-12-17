@@ -40,6 +40,8 @@ export type SyncMeta = {
   notes?: SyncNote[];
   previousSeconds?: number;
   groups?: GroupAccess;
+  /** This installation was linked and then removed from the account. */
+  removed?: boolean;
 };
 type Current = SyncRecord<SyncMeta>;
 export type Transaction = typeof syncTransaction<SyncMeta>;
@@ -50,9 +52,13 @@ export type SyncView = {
   error: string;
   syncedAt: number;
   loaded: boolean;
+  removed: boolean;
 };
 /** A plan in the account that differs from the one on this device. */
 export type PlanChoice = { account: number; device: number };
+/** The account already has a device of this name: the same one, or another? */
+export type NameTaken = { name: string; lastSeen: number };
+export type OnDuplicate = "ask" | "replace" | "rename";
 
 const emptyMeta = (): SyncMeta => ({
   token: newToken(),
@@ -88,6 +94,7 @@ export class DeviceSync {
     error: "",
     syncedAt: 0,
     loaded: false,
+    removed: false,
   };
   private listeners = new Set<() => void>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -126,6 +133,7 @@ export class DeviceSync {
       account: meta.account,
       syncedAt: meta.syncedAt,
       loaded: true,
+      removed: !!meta.removed,
     });
     return meta;
   }
@@ -152,7 +160,7 @@ export class DeviceSync {
               : "unavailable";
         // Removed on another device or account deleted: the reading stays here.
         if (code === "not_linked" || code === "unauthorized")
-          await this.forget();
+          await this.forget(true);
         this.show({ running: false, error: code });
         return null;
       }
@@ -273,8 +281,13 @@ export class DeviceSync {
             .recoveryCode,
         };
       });
-      await this.patch({ account: answer.account, revision: 0, clean: -1 });
-      this.show({ account: answer.account });
+      await this.patch({
+        account: answer.account,
+        revision: 0,
+        clean: -1,
+        removed: false,
+      });
+      this.show({ account: answer.account, removed: false });
       // The code must reach the reader even if the first upload fails.
       await this.exchange().catch(() => {});
       return answer.recoveryCode as string;
@@ -283,15 +296,31 @@ export class DeviceSync {
 
   /**
    * Further device: joins with a pairing code or the recovery code. If both
-   * sides have a different plan the reader decides, see choosePlan().
+   * sides have a different plan the reader decides, see choosePlan(). If the
+   * account knows a device of this name, the reader says whether it is this one.
    */
-  join(access: { code: string } | { recoveryCode: string }, deviceName: string) {
-    return this.run(async (): Promise<PlanChoice | "done"> => {
+  join(
+    access: { code: string } | { recoveryCode: string },
+    deviceName: string,
+    onDuplicate: OnDuplicate = "ask",
+  ) {
+    return this.run(async (): Promise<PlanChoice | NameTaken | "done"> => {
       const { token } = await this.meta();
-      const joined = await this.call("POST", "/sync/join", token, {
-        ...access,
-        deviceName: deviceName.trim(),
-      });
+      let joined: Record<string, any>;
+      try {
+        joined = await this.call("POST", "/sync/join", token, {
+          ...access,
+          deviceName: deviceName.trim(),
+          onDuplicate,
+        });
+      } catch (error) {
+        if (error instanceof ServiceError && error.code === "name_taken")
+          return {
+            name: String(error.body.name),
+            lastSeen: Number(error.body.lastSeen),
+          };
+        throw error;
+      }
       const answer = await this.call("GET", "/sync", token);
       const remote =
         typeof answer.data === "string" ? decodeDocument(answer.data) : null;
@@ -335,9 +364,10 @@ export class DeviceSync {
         revision: -1,
         clean: dirty ? -1 : current.changedAt,
         groups: remote?.groups ?? current.meta!.groups,
+        removed: false,
       },
     }));
-    this.show({ account });
+    this.show({ account, removed: false });
     return own;
   }
   private async adoptGroups(groups: GroupAccess | undefined) {
@@ -422,13 +452,17 @@ export class DeviceSync {
       return true;
     });
 
-  private async forget() {
+  private async forget(removed = false) {
     clearTimeout(this.timer);
     await this.transaction(({ meta }) => ({
       // A fresh identity for a later link; group access stays usable.
-      meta: { ...emptyMeta(), ...(meta?.groups ? { groups: meta.groups } : {}) },
+      meta: {
+        ...emptyMeta(),
+        ...(meta?.groups ? { groups: meta.groups } : {}),
+        removed,
+      },
     }));
-    this.show({ account: null, syncedAt: 0 });
+    this.show({ account: null, syncedAt: 0, removed });
   }
 
   async groupAccess() {
@@ -445,4 +479,19 @@ export class DeviceSync {
       meta: { ...(current.meta ?? emptyMeta()), groups },
     }));
   }
+}
+
+/**
+ * Entries that are most likely earlier installations: of several devices with
+ * one name, everything except this device or, failing that, the latest.
+ */
+export function outdatedDevices(devices: SyncDevice[]) {
+  const keep = new Map<string, SyncDevice>();
+  const key = (d: SyncDevice) => d.name.trim().toLowerCase();
+  for (const device of devices) {
+    const best = keep.get(key(device));
+    if (!best || device.me || (!best.me && device.lastSeen > best.lastSeen))
+      keep.set(key(device), device);
+  }
+  return devices.filter((device) => keep.get(key(device)) !== device);
 }

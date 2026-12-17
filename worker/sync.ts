@@ -31,6 +31,7 @@ class SyncError extends Error {
   constructor(
     readonly code: string,
     readonly status = 400,
+    readonly detail: Record<string, unknown> = {},
   ) {
     super(code);
   }
@@ -239,19 +240,50 @@ async function createAccount(
   return { account: accountView(row), recoveryCode: group(recoveryCode) };
 }
 
+const sameName = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+/** "iPhone" becomes "iPhone 2" when the account already has an "iPhone". */
+function freeName(name: string, taken: string[]) {
+  for (let number = 2; ; number++) {
+    const end = ` ${number}`;
+    const next = [...name].slice(0, 40 - end.length).join("") + end;
+    if (!taken.some((other) => sameName(other, next))) return next;
+  }
+}
+
+/**
+ * A browser cannot recognise a physical device: every installation looks like a
+ * new one. So the list does not grow with each reinstall, a device that joins
+ * under a known name says what it is:
+ *   ask      refuse with "name_taken", so the app can ask the reader,
+ *   replace  the same device again: its earlier installations are removed,
+ *   rename   a further device: it gets a number.
+ * Older app versions send nothing and are added as before.
+ */
 async function joinAccount(
   request: Request,
   db: D1Database,
   tokenHash: string,
   now: number,
 ) {
-  const body = await readJson(request, ["code", "recoveryCode", "deviceName"]);
+  const body = await readJson(request, [
+    "code",
+    "recoveryCode",
+    "deviceName",
+    "onDuplicate",
+  ]);
+  const onDuplicate = body.onDuplicate;
+  if (
+    onDuplicate !== undefined &&
+    !["ask", "replace", "rename"].includes(onDuplicate as string)
+  )
+    throw new SyncError("invalid_request");
   const hasCode = body.code !== undefined,
     hasRecovery = body.recoveryCode !== undefined;
   if (hasCode === hasRecovery) throw new SyncError("invalid_request");
   const raw = hasCode ? body.code : body.recoveryCode;
   if (typeof raw !== "string") throw new SyncError("invalid_request");
-  const deviceName = parseName(body.deviceName, "invalid_device_name");
+  let deviceName = parseName(body.deviceName, "invalid_device_name");
   const code = hasCode ? normalizePairingCode(raw) : normalizeRecoveryCode(raw);
   if (!code) throw new SyncError("invalid_code", 404);
   const codeHash = hasCode ? await pairingHash(code) : await recoveryHash(code);
@@ -276,20 +308,51 @@ async function joinAccount(
   const existing = await linked(db, tokenHash);
   // Already linked: a repeated join is harmless and leaves the code unused.
   if (existing) return result(existing);
-  if (
-    hasCode &&
-    (await count(
-      db,
-      "SELECT COUNT(*) AS count FROM sync_devices WHERE account_id = ?",
-      target.id,
-    )) >= MAX_DEVICES
-  )
+  const devices = (
+    await db
+      .prepare(
+        "SELECT id, name, last_seen FROM sync_devices WHERE account_id = ?",
+      )
+      .bind(target.id)
+      .all<{ id: string; name: string; last_seen: number }>()
+  ).results;
+  const earlier = onDuplicate
+    ? devices.filter((d) => sameName(d.name, deviceName))
+    : [];
+  if (earlier.length && onDuplicate === "ask")
+    throw new SyncError("name_taken", 409, {
+      name: earlier[0].name,
+      lastSeen: Math.max(...earlier.map((d) => d.last_seen)),
+    });
+  if (earlier.length && onDuplicate === "rename")
+    deviceName = freeName(
+      deviceName,
+      devices.map((d) => d.name),
+    );
+  const replaced = onDuplicate === "replace" ? earlier : [];
+  if (hasCode && devices.length - replaced.length >= MAX_DEVICES)
     throw new SyncError("too_many_devices", 409);
   // One transaction: the device is only added while the code is still valid
   // and the account has room, and a pairing code is consumed only when the
   // device was added, so two devices can never redeem the same code.
   const statements = [
     orphanCleanup(db, tokenHash),
+    ...replaced.map((device) =>
+      db
+        .prepare(
+          `DELETE FROM sync_devices WHERE id = ? AND account_id = ?
+          AND (? = 0 OR EXISTS (
+            SELECT 1 FROM sync_pairings WHERE code_hash = ? AND account_id = ? AND expires_at > ?))`,
+        )
+        .bind(
+          device.id,
+          target.id,
+          hasCode ? 1 : 0,
+          codeHash,
+          target.id,
+          now,
+        ),
+    ),
     // The recovery code must always get the owner back in: on a full account
     // it replaces the device that was used least recently (e.g. an old
     // installation that no longer exists). Pairing codes respect the limit.
@@ -610,7 +673,7 @@ export async function handleSync(
     return reply(data, status);
   } catch (error) {
     if (error instanceof SyncError)
-      return reply({ error: error.code }, error.status);
+      return reply({ ...error.detail, error: error.code }, error.status);
     return reply({ error: "unavailable" }, 503);
   }
 }
