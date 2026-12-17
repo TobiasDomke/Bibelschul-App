@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { handleRequest, runScheduled, type Env } from "../worker/index";
 import { isGroupPath } from "../worker/groups";
-import { isSyncPath, MAX_SYNC_BODY } from "../worker/sync";
+import { isSyncPath, MAX_SYNC_BODY, randomHex } from "../worker/sync";
 import { loadApp, type AppFiles } from "./app-files";
 
 /** Enough for family, friends and a class; keeps strangers from filling the disk. */
@@ -77,7 +77,41 @@ export function openDatabase(file: string, migrations: string) {
       throw error;
     }
   }
+  settleEpoch(db);
   return db;
+}
+
+/**
+ * The epoch is created once and then kept; restoring a backup sets a new one.
+ * On the first start after that, all revisions are raised above every number
+ * handed out before. No device can then take a restored version for the one it
+ * knows, not even an older app that has never heard of epochs. 'revisions'
+ * records for which epoch this was done, and the first number since.
+ */
+function settleEpoch(db: DatabaseSync, now = Date.now()) {
+  const read = (key: string) =>
+    db.prepare("SELECT value FROM server_state WHERE key = ?").get(key)?.value as string | undefined;
+  const write = (key: string, value: string) =>
+    db.prepare("INSERT OR REPLACE INTO server_state (key, value) VALUES (?, ?)").run(key, value);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const epoch = read("epoch");
+    if (!epoch) {
+      const created = randomHex(16);
+      write("epoch", created);
+      write("revisions", `${created} 0`);
+    } else if (read("revisions")?.split(" ")[0] !== epoch) {
+      const { last } = db.prepare("SELECT MAX(revision) AS last FROM sync_accounts").get() as { last: number | null };
+      // Time grows faster than revisions do: far less than 1000 a second.
+      const first = Math.max(Math.floor(now / 1000) * 1000, (last ?? 0) + 1);
+      db.prepare("UPDATE sync_accounts SET revision = ?").run(first);
+      write("revisions", `${epoch} ${first}`);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 /** Sliding window per key, like the worker's rate-limit bindings. */

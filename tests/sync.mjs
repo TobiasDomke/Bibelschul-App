@@ -182,6 +182,53 @@ assert.equal(typeof res.data.updatedAt, "number");
 res = await call("/sync", "PUT", { baseRevision: 1, data: doc({ second: true }) });
 assert.equal(res.data.revision, 2);
 
+// The epoch tells devices that the database was replaced by a backup.
+{
+  const [a, b] = ["a".repeat(32), "b".repeat(32)];
+  const setEpoch = (value) =>
+    db.prepare("INSERT OR REPLACE INTO server_state VALUES ('epoch', ?)").run(value);
+  const put = (query, data = doc({ second: true })) =>
+    call("/sync" + query, "PUT", { baseRevision: 2, data });
+  const restoreRow = () => db.exec("UPDATE sync_accounts SET revision = 2");
+  assert.equal("epoch" in (await call("/sync")).data, false, "not started by a server that sets one");
+  setEpoch(a);
+  assert.equal((await call("/sync")).data.epoch, a);
+  assert.equal((await call("/sync?since=2")).data.epoch, a, "also without data");
+  assert.equal((await put(`?epoch=${a}`)).data.revision, 3);
+  restoreRow();
+  setEpoch(b);
+  res = await put(`?epoch=${a}`, doc({ lost: true }));
+  assert.equal(res.status, 409, "same number, but another history");
+  assert.equal(res.data.error, "conflict");
+  assert.equal((await call("/sync")).data.data, doc({ second: true }));
+  assert.equal((await put("")).data.revision, 3, "older apps send no epoch");
+  restoreRow();
+  for (const bad of ["", "x", a.toUpperCase(), a + "0"])
+    assert.equal((await put(`?epoch=${bad}`)).data.error, "invalid_request", bad);
+  // Without the table (former Cloudflare service) everything else works.
+  db.exec("ALTER TABLE server_state RENAME TO hidden_state");
+  res = await call("/sync");
+  assert.equal(res.status, 200);
+  assert.equal("epoch" in res.data, false);
+  assert.equal((await put("")).data.revision, 3);
+  restoreRow();
+  assert.equal((await put("", doc({ second: true }))).status, 200);
+  restoreRow();
+  assert.equal((await call("/sync", "PUT", { baseRevision: 0, data: doc() })).status, 409);
+  db.exec("ALTER TABLE hidden_state RENAME TO server_state; DELETE FROM server_state");
+}
+// An upload is answered with its own revision, even if another one follows at once.
+{
+  const racing = { ...DB, async batch(statements) {
+    const results = await DB.batch(statements);
+    db.exec("UPDATE sync_accounts SET revision = revision + 1");
+    return results;
+  } };
+  res = await call("/sync", "PUT", { baseRevision: 2, data: doc({ second: true }) }, phone, { env: { ...env, DB: racing } });
+  assert.equal(res.data.revision, 3);
+  db.exec("UPDATE sync_accounts SET revision = 2");
+}
+
 // Data validation.
 for (const data of ["[]", "1", "null", '"x"', "{", "", "{}x", 5, null, { a: 1 }])
   assert.equal(

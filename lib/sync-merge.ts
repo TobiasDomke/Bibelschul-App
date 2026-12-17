@@ -12,6 +12,8 @@ import type { PaceSample, ReadingState, TimeLog } from "./state";
 
 export type GroupAccess = { token: string; name: string };
 export type SyncNote = { id: string; date: string; updatedAt: number };
+/** Server versions by epoch: the highest revision of each one is included. */
+export type BuiltOn = Record<string, number>;
 export type SyncDocument = {
   state: ReadingState | null;
   /** Notes of the native app: kept and passed on, not shown here. */
@@ -21,7 +23,24 @@ export type SyncDocument = {
   previousSeconds?: number;
   /** Reading-group access, so all devices appear as one member. */
   groups?: GroupAccess;
+  /**
+   * The server versions whose content went into this one, its own included.
+   * Written by the uploading device; other app versions leave it out.
+   */
+  builtOn?: BuiltOn;
 };
+
+/** Whether a version built on [a] includes everything of one built on [b]. */
+export const includes = (a: BuiltOn, b: BuiltOn) =>
+  Object.entries(b).every(([epoch, revision]) => a[epoch] >= revision);
+const isBuiltOn = (value: any): value is BuiltOn =>
+  typeof value === "object" &&
+  value !== null &&
+  Object.keys(value).length > 0 &&
+  Object.entries(value).every(
+    ([epoch, revision]) =>
+      /^[0-9a-f]{32}$/.test(epoch) && Number.isSafeInteger(revision),
+  );
 
 export function encodeDocument(doc: SyncDocument) {
   return JSON.stringify({
@@ -36,6 +55,7 @@ export function encodeDocument(doc: SyncDocument) {
     ...(doc.groups
       ? { groups: { token: doc.groups.token, name: doc.groups.name } }
       : {}),
+    ...(doc.builtOn ? { builtOn: doc.builtOn } : {}),
   });
 }
 
@@ -98,6 +118,7 @@ export function decodeDocument(raw: string): SyncDocument {
       ? { previousSeconds: json.previousSeconds }
       : {}),
     ...(groups ? { groups: { token: groups.token, name: groups.name } } : {}),
+    ...(isBuiltOn(json.builtOn) ? { builtOn: json.builtOn } : {}),
   };
 }
 

@@ -1,9 +1,10 @@
 // The home-server service over real HTTP: storage, limits, CORS, restart.
 import assert from "node:assert/strict";
 import { createECDH, randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 
 await build({
@@ -95,12 +96,63 @@ try {
   assert.deepEqual(joined.members.map((m) => [m.name, m.stats.chapters]), [["Anna", 10], ["Ben", 20]]);
 
   // Everything survives a restart, and migrations are not applied twice.
+  const { epoch } = (await call("/sync", "GET", undefined, tablet)).data;
+  assert.match(epoch, /^[0-9a-f]{32}$/);
   run.server.closeAllConnections();
   await new Promise((done) => run.server.close(done));
   run.db.close();
   run = await start();
   assert.equal((await call("/sync", "GET", undefined, tablet)).data.revision, 3);
+  assert.equal((await call("/sync", "GET", undefined, tablet)).data.epoch, epoch, "a restart keeps the epoch");
+  const write = (epoch, baseRevision) => call(`/sync?epoch=${epoch}`, "PUT", { baseRevision, data: big }, phone);
+  assert.equal((await write("0".repeat(32), 3)).data.error, "conflict", "fetched before a backup was restored");
+  assert.equal((await write(epoch, 3)).data.revision, 4);
   assert.equal((await call(`/groups/${group.id}`, "GET", undefined, friend)).data.group.members.length, 2);
+
+  // A database from before the epoch is upgraded in place and keeps its data.
+  const threeMigrations = async (file) => {
+    const old = new DatabaseSync(file);
+    old.exec("CREATE TABLE applied_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)");
+    for (const name of ["0001_reminders.sql", "0002_groups.sql", "0003_sync.sql"]) {
+      old.exec(await readFile(join("worker/migrations", name), "utf8"));
+      old.prepare("INSERT INTO applied_migrations VALUES (?, 1)").run(name);
+    }
+    old.prepare("INSERT INTO sync_accounts VALUES ('a', 'Test', 'h', '{}', 7, 1, 1)").run();
+    return old;
+  };
+  const opened = (file) => {
+    const db = openDatabase(file, "worker/migrations");
+    try {
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM applied_migrations").get().n, 4);
+      const state = Object.fromEntries(db.prepare("SELECT key, value FROM server_state").all().map((row) => [row.key, row.value]));
+      return { ...state, revision: db.prepare("SELECT revision FROM sync_accounts").get().revision };
+    } finally {
+      db.close();
+    }
+  };
+  const old = join(dir, "old.db");
+  (await threeMigrations(old)).close();
+  const upgraded = opened(old);
+  assert.match(upgraded.epoch, /^[0-9a-f]{32}$/);
+  assert.notEqual(upgraded.epoch, epoch);
+  assert.deepEqual(upgraded, { epoch: upgraded.epoch, revisions: `${upgraded.epoch} 0`, revision: 7 });
+  assert.deepEqual(opened(old), upgraded, "unchanged by a restart");
+  // The restore script may create the table before the migration runs. After
+  // each restore the revisions continue above all earlier ones, once.
+  const restored = join(dir, "restored.db");
+  (await threeMigrations(restored)).close();
+  let highest = Math.floor(Date.now() / 1000) * 1000 - 1;
+  for (const letter of ["e", "f"]) {
+    const copy = new DatabaseSync(restored);
+    copy.exec("CREATE TABLE IF NOT EXISTS server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    copy.prepare("INSERT OR REPLACE INTO server_state VALUES ('epoch', ?)").run(letter.repeat(32));
+    copy.close();
+    const first = opened(restored);
+    assert.ok(first.revision > highest && Number.isSafeInteger(first.revision));
+    assert.deepEqual(first, { epoch: letter.repeat(32), revisions: `${letter.repeat(32)} ${first.revision}`, revision: first.revision });
+    assert.deepEqual(opened(restored), first, "raised only once");
+    highest = first.revision;
+  }
 
   // Creating accounts is limited per address, not per device.
   const from = (ip) => ({ "X-Forwarded-For": ip });
