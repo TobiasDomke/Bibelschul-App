@@ -16,7 +16,7 @@ await build({
 });
 const load = (name) => import(`../.test-runtime/sync/${name}.mjs`);
 const { createService, openDatabase } = await load("server/index");
-const { DeviceSync, outdatedDevices } = await load("lib/sync");
+const { DeviceSync } = await load("lib/sync");
 const { decodeDocument, encodeDocument, mergeStates, isValidState } = await load("lib/sync-merge");
 const { ServiceError, parseCode, parseRecoveryCode } = await load("lib/service");
 const { applyAction } = await load("lib/actions");
@@ -262,29 +262,19 @@ assert.equal(await phone.sync.syncNow(), true);
   old.plan();
   old.read(old.record.state.adaptive.days[0][0]);
   await old.sync.createAccount("Liste", "iPhone");
-  const { code } = await old.sync.pairingCode();
   const reinstalled = await device("neu");
-  const asked = await reinstalled.sync.join({ code }, "iPhone");
-  assert.equal(asked.name, "iPhone");
-  assert.equal(reinstalled.sync.view.account, null);
-  assert.equal(reinstalled.sync.view.error, "");
-  assert.equal(await reinstalled.sync.join({ code }, "iPhone", "replace"), "done");
+  assert.equal(await reinstalled.sync.join({ code: (await old.sync.pairingCode()).code }, "iPhone"), "done");
   assert.deepEqual(reinstalled.record.state, old.record.state);
   assert.deepEqual((await reinstalled.sync.devices()).map((d) => [d.name, d.me]), [["iPhone", true]]);
   assert.equal(await old.sync.syncNow(), false);
   assert.equal(old.sync.view.removed, true);
   assert.ok(old.record.state, "the reading stays on the old installation");
-  assert.equal(await old.sync.join({ code: (await reinstalled.sync.pairingCode()).code }, "iPhone", "rename"), "done");
+  // A second phone under its own name stays next to the first.
+  assert.equal(await old.sync.join({ code: (await reinstalled.sync.pairingCode()).code }, "iPhone Arbeit"), "done");
   assert.equal(old.sync.view.removed, false);
-  assert.equal(old.sync.view.account.deviceName, "iPhone 2");
+  assert.equal((await old.sync.devices()).length, 2);
   await old.sync.deleteAccount();
   assert.equal(old.sync.view.removed, false, "leaving on purpose is not being removed");
-}
-{
-  const entry = (id, name, lastSeen, me = false) => ({ id, name, lastSeen, me });
-  const list = [entry("a", "iPhone", 5), entry("b", "iPad", 9), entry("c", "iphone", 3), entry("d", "iPhone", 8, true), entry("e", "iPad", 2), entry("f", "Mac", 1), entry("g", "iPhone", 99)];
-  assert.deepEqual(outdatedDevices(list).map((d) => d.id), ["a", "c", "e", "g"]);
-  assert.deepEqual(outdatedDevices([entry("x", "iPhone", 1), entry("y", "iPhone 2", 2)]), []);
 }
 // Removed elsewhere: signed out, the reading stays.
 const mine = (await phone.sync.devices()).find((d) => d.name === "iPad");

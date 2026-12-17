@@ -31,7 +31,6 @@ class SyncError extends Error {
   constructor(
     readonly code: string,
     readonly status = 400,
-    readonly detail: Record<string, unknown> = {},
   ) {
     super(code);
   }
@@ -240,25 +239,11 @@ async function createAccount(
   return { account: accountView(row), recoveryCode: group(recoveryCode) };
 }
 
-const sameName = (a: string, b: string) =>
-  a.trim().toLowerCase() === b.trim().toLowerCase();
-/** "iPhone" becomes "iPhone 2" when the account already has an "iPhone". */
-function freeName(name: string, taken: string[]) {
-  for (let number = 2; ; number++) {
-    const end = ` ${number}`;
-    const next = [...name].slice(0, 40 - end.length).join("") + end;
-    if (!taken.some((other) => sameName(other, next))) return next;
-  }
-}
-
 /**
  * A browser cannot recognise a physical device: every installation looks like a
- * new one. So the list does not grow with each reinstall, a device that joins
- * under a known name says what it is:
- *   ask      refuse with "name_taken", so the app can ask the reader,
- *   replace  the same device again: its earlier installations are removed,
- *   rename   a further device: it gets a number.
- * Older app versions send nothing and are added as before.
+ * new one. A name therefore appears only once per account. A device that joins
+ * under a known name takes the place of the earlier entry, so reinstalling the
+ * app never makes the list grow. A second device needs a name of its own.
  */
 async function joinAccount(
   request: Request,
@@ -270,20 +255,15 @@ async function joinAccount(
     "code",
     "recoveryCode",
     "deviceName",
+    // Sent by a short-lived app version that asked the reader; ignored.
     "onDuplicate",
   ]);
-  const onDuplicate = body.onDuplicate;
-  if (
-    onDuplicate !== undefined &&
-    !["ask", "replace", "rename"].includes(onDuplicate as string)
-  )
-    throw new SyncError("invalid_request");
   const hasCode = body.code !== undefined,
     hasRecovery = body.recoveryCode !== undefined;
   if (hasCode === hasRecovery) throw new SyncError("invalid_request");
   const raw = hasCode ? body.code : body.recoveryCode;
   if (typeof raw !== "string") throw new SyncError("invalid_request");
-  let deviceName = parseName(body.deviceName, "invalid_device_name");
+  const deviceName = parseName(body.deviceName, "invalid_device_name");
   const code = hasCode ? normalizePairingCode(raw) : normalizeRecoveryCode(raw);
   if (!code) throw new SyncError("invalid_code", 404);
   const codeHash = hasCode ? await pairingHash(code) : await recoveryHash(code);
@@ -311,25 +291,13 @@ async function joinAccount(
   const devices = (
     await db
       .prepare(
-        "SELECT id, name, last_seen FROM sync_devices WHERE account_id = ?",
+        "SELECT id, name FROM sync_devices WHERE account_id = ?",
       )
       .bind(target.id)
-      .all<{ id: string; name: string; last_seen: number }>()
+      .all<{ id: string; name: string }>()
   ).results;
-  const earlier = onDuplicate
-    ? devices.filter((d) => sameName(d.name, deviceName))
-    : [];
-  if (earlier.length && onDuplicate === "ask")
-    throw new SyncError("name_taken", 409, {
-      name: earlier[0].name,
-      lastSeen: Math.max(...earlier.map((d) => d.last_seen)),
-    });
-  if (earlier.length && onDuplicate === "rename")
-    deviceName = freeName(
-      deviceName,
-      devices.map((d) => d.name),
-    );
-  const replaced = onDuplicate === "replace" ? earlier : [];
+  const key = (name: string) => name.trim().toLowerCase();
+  const replaced = devices.filter((d) => key(d.name) === key(deviceName));
   if (hasCode && devices.length - replaced.length >= MAX_DEVICES)
     throw new SyncError("too_many_devices", 409);
   // One transaction: the device is only added while the code is still valid
@@ -673,7 +641,7 @@ export async function handleSync(
     return reply(data, status);
   } catch (error) {
     if (error instanceof SyncError)
-      return reply({ ...error.detail, error: error.code }, error.status);
+      return reply({ error: error.code }, error.status);
     return reply({ error: "unavailable" }, 503);
   }
 }

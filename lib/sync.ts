@@ -56,9 +56,6 @@ export type SyncView = {
 };
 /** A plan in the account that differs from the one on this device. */
 export type PlanChoice = { account: number; device: number };
-/** The account already has a device of this name: the same one, or another? */
-export type NameTaken = { name: string; lastSeen: number };
-export type OnDuplicate = "ask" | "replace" | "rename";
 
 const emptyMeta = (): SyncMeta => ({
   token: newToken(),
@@ -296,31 +293,16 @@ export class DeviceSync {
 
   /**
    * Further device: joins with a pairing code or the recovery code. If both
-   * sides have a different plan the reader decides, see choosePlan(). If the
-   * account knows a device of this name, the reader says whether it is this one.
+   * sides have a different plan the reader decides, see choosePlan(). An
+   * earlier installation with the same device name is replaced by the server.
    */
-  join(
-    access: { code: string } | { recoveryCode: string },
-    deviceName: string,
-    onDuplicate: OnDuplicate = "ask",
-  ) {
-    return this.run(async (): Promise<PlanChoice | NameTaken | "done"> => {
+  join(access: { code: string } | { recoveryCode: string }, deviceName: string) {
+    return this.run(async (): Promise<PlanChoice | "done"> => {
       const { token } = await this.meta();
-      let joined: Record<string, any>;
-      try {
-        joined = await this.call("POST", "/sync/join", token, {
-          ...access,
-          deviceName: deviceName.trim(),
-          onDuplicate,
-        });
-      } catch (error) {
-        if (error instanceof ServiceError && error.code === "name_taken")
-          return {
-            name: String(error.body.name),
-            lastSeen: Number(error.body.lastSeen),
-          };
-        throw error;
-      }
+      const joined = await this.call("POST", "/sync/join", token, {
+        ...access,
+        deviceName: deviceName.trim(),
+      });
       const answer = await this.call("GET", "/sync", token);
       const remote =
         typeof answer.data === "string" ? decodeDocument(answer.data) : null;
@@ -479,19 +461,4 @@ export class DeviceSync {
       meta: { ...(current.meta ?? emptyMeta()), groups },
     }));
   }
-}
-
-/**
- * Entries that are most likely earlier installations: of several devices with
- * one name, everything except this device or, failing that, the latest.
- */
-export function outdatedDevices(devices: SyncDevice[]) {
-  const keep = new Map<string, SyncDevice>();
-  const key = (d: SyncDevice) => d.name.trim().toLowerCase();
-  for (const device of devices) {
-    const best = keep.get(key(device));
-    if (!best || device.me || (!best.me && device.lastSeen > best.lastSeen))
-      keep.set(key(device), device);
-  }
-  return devices.filter((device) => keep.get(key(device)) !== device);
 }

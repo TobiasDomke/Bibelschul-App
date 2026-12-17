@@ -32,13 +32,7 @@ import {
 import { text, locales, type Lang } from "@/lib/i18n";
 import { fill } from "@/lib/plan-i18n";
 import { parseCode, parseRecoveryCode } from "@/lib/service";
-import {
-  outdatedDevices,
-  type NameTaken,
-  type OnDuplicate,
-  type PlanChoice,
-  type SyncDevice,
-} from "@/lib/sync";
+import type { PlanChoice, SyncDevice } from "@/lib/sync";
 import ConfirmDialog, { type Confirmation } from "./confirm-dialog";
 
 export function syncErrorText(lang: Lang, code: string) {
@@ -295,27 +289,7 @@ function Devices({
   const sorted = [...(devices ?? [])].sort(
     (a, b) => Number(b.me) - Number(a.me) || b.lastSeen - a.lastSeen,
   );
-  const outdated = outdatedDevices(sorted);
   return (
-    <>
-    {outdated.length > 0 && (
-      <button
-        className="secondary"
-        onClick={() =>
-          onConfirm({
-            title: fill(c.devicesTidy, { count: outdated.length }),
-            body: c.devicesTidyText,
-            action: async () => {
-              for (const device of outdated)
-                await deviceSync.removeDevice(device.id);
-              load();
-            },
-          })
-        }
-      >
-        {fill(c.devicesTidy, { count: outdated.length })}
-      </button>
-    )}
     <ul className="device-list">
       {sorted.map((device) => (
         <li key={device.id}>
@@ -353,7 +327,6 @@ function Devices({
         </li>
       ))}
     </ul>
-    </>
   );
 }
 
@@ -434,22 +407,18 @@ function LinkDialog({ lang, onClose }: { lang: Lang; onClose: () => void }) {
     [device, setDevice] = useState(defaultDeviceName),
     [recovery, setRecovery] = useState(false),
     [error, setError] = useState(""),
-    [twin, setTwin] = useState<NameTaken | null>(null),
     [choice, setChoice] = useState<PlanChoice | null>(null);
   useEffect(clearLinkedCode, []);
-  const join = async (onDuplicate: OnDuplicate) => {
+  const join = async () => {
     setError("");
     const parsed = recovery ? parseRecoveryCode(code) : parseCode(code);
     if (!parsed) return setError(c.syncCodeInvalid);
     const result = await deviceSync.join(
       recovery ? { recoveryCode: parsed } : { code: parsed },
       device,
-      onDuplicate,
     );
-    setTwin(null);
     if (result === "done") onClose();
     else if (!result) setError(syncErrorText(lang, deviceSync.view.error));
-    else if ("lastSeen" in result) setTwin(result);
     else setChoice(result);
   };
   const close = () => {
@@ -468,20 +437,11 @@ function LinkDialog({ lang, onClose }: { lang: Lang; onClose: () => void }) {
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent>
         <DialogTitle>
-          {choice
-            ? c.syncChooseTitle
-            : twin
-              ? fill(c.twinTitle, { name: twin.name })
-              : c.syncLink}
+          {choice ? c.syncChooseTitle : c.syncLink}
         </DialogTitle>
         <DialogDescription>
           {choice
             ? fill(c.syncChooseText, choice)
-            : twin
-              ? fill(c.twinText, {
-                  name: twin.name,
-                  time: since(twin.lastSeen, lang),
-                })
             : recovery
               ? c.syncLinkRecoveryHelp
               : c.syncLinkHelp}
@@ -503,29 +463,12 @@ function LinkDialog({ lang, onClose }: { lang: Lang; onClose: () => void }) {
               {c.syncKeepDevice}
             </button>
           </div>
-        ) : twin ? (
-          <div className="dialog-choices">
-            <button
-              className="primary"
-              disabled={sync.running}
-              onClick={() => void join("replace")}
-            >
-              {c.twinSame}
-            </button>
-            <button
-              className="secondary"
-              disabled={sync.running}
-              onClick={() => void join("rename")}
-            >
-              {c.twinOther}
-            </button>
-          </div>
         ) : (
           <form
             className="dialog-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void join("ask");
+              void join();
             }}
           >
             <label htmlFor="sync-code">
@@ -553,6 +496,7 @@ function LinkDialog({ lang, onClose }: { lang: Lang; onClose: () => void }) {
               value={device}
               onChange={(e) => setDevice(e.target.value)}
             />
+            <p className="fineprint">{c.deviceNameHint}</p>
             {error && (
               <p className="error" role="alert">
                 {error}
