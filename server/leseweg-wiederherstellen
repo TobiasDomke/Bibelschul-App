@@ -1,0 +1,3 @@
+#!/bin/sh
+# Brings back a backup of the Leseweg database. Usage: see --hilfe.
+exec /usr/bin/node --disable-warning=ExperimentalWarning /opt/leseweg/backup.mjs wiederherstellen "$@"
