@@ -424,6 +424,13 @@ ohne E-Mail und Passwort.
   (`lib/sync-merge.ts`, gleiche Regeln wie `bibelschul_app/lib/core/sync.dart`).
 - **Sicherheitskopien:** Vor jedem Zusammenführen bleibt der Gerätestand in IndexedDB
   unter `before-sync` erhalten, der allererste dauerhaft unter `before-first-sync`.
+- **Nach einer Wiederherstellung:** Wird auf dem Server eine ältere Sicherung eingespielt,
+  behalten die Geräte ihren Lesestand und laden ihn beim nächsten Öffnen von selbst
+  wieder hoch. Sie erkennen das an einer neuen Kennung der Datenbank (`epoch` in
+  `server_state`), die `leseweg-wiederherstellen` setzt; deshalb Sicherungen nie von
+  Hand zurückkopieren. App-Versionen vor 1.13 behalten ihren Stand ebenfalls, gleichen
+  aber erst nach ihrer Aktualisierung wieder ab. Näheres unter „Sicherung und
+  Wiederherstellung“.
 - **Gruppen:** Geteilt werden Name, Zahlen und das zuletzt gelesene Kapitel. Alle
   Geräte eines Kontos sind in einer Gruppe dieselbe Person.
 
@@ -444,6 +451,83 @@ sudo tailscale funnel --bg 8787          # einmalig: öffentlich erreichbar mach
 Programm: `/opt/leseweg`, App: `/opt/leseweg/app`, Daten: `/var/lib/leseweg/leseweg.db`, Dienst: `leseweg`
 (`systemctl status leseweg`, `journalctl -u leseweg`). Es werden keine Lesedaten
 protokolliert. Grenzen: 500 Konten, 10 Geräte je Konto, 200 Mitglieder je Gruppe.
+
+### Sicherung und Wiederherstellung
+
+Der Heimserver sichert Datenbank und Schlüssel (`/etc/leseweg.env`) selbst, im
+laufenden Betrieb:
+
+| Ordner in `/var/backups/leseweg/` | Wann | Es bleiben |
+| --- | --- | --- |
+| `taeglich/` | jede Nacht um 03:30 Uhr, sonst nach dem Einschalten | 14 |
+| `woechentlich/` | zusammen mit der nächtlichen, einmal pro Woche | 8 |
+| `vor-aufspielen/` | vor jedem `npm run server:deploy` und vor jeder Wiederherstellung | 10 |
+
+Jede Sicherung wird wieder ausgepackt, geöffnet und geprüft, bevor sie ihren Namen
+`leseweg-JJJJMMTTTHHMMSSZ.tar.gz` (UTC) bekommt. Alte werden nur nach einer
+erfolgreichen neuen gelöscht. Ohne geprüfte Sicherung spielt `server:deploy` nichts
+auf. Die Archive enthalten persönliche Lesedaten und geheime Schlüssel und gehören
+nie ins Repository.
+
+Nachsehen und sofort sichern, auf dem Server:
+
+```sh
+journalctl -u leseweg-backup -n 20
+sudo systemctl start leseweg-backup
+```
+
+Wiederherstellen, auf dem Server:
+
+```sh
+sudo leseweg-wiederherstellen
+```
+
+Der Befehl zeigt alle Sicherungen, prüft die gewählte, nennt Datum und Umfang und
+fragt nach. Danach sichert er den jetzigen Stand, tauscht die Datenbank aus und prüft
+den Dienst. Geht etwas schief, kommt der vorige Stand zurück.
+
+- `sudo leseweg-wiederherstellen neueste --pruefen` prüft nur und verändert nichts.
+- Statt `neueste` geht auch ein Dateiname oder ein vollständiger Pfad, etwa zu einer
+  vom Mac zurückkopierten Sicherung.
+- `--mit-schluesseln` ersetzt auch `/etc/leseweg.env`. Das ist auf einem neu
+  eingerichteten Server nötig, sonst kommen bestehende Erinnerungen nicht mehr an.
+
+Was danach auf den Geräten gilt:
+
+- Jedes Gerät behält seinen Lesestand. Ist er nachweislich neuer als die Sicherung,
+  ersetzt er sie unverändert. Haben Geräte getrennt weitergelesen, werden ihre Kapitel,
+  Zeiten und Einheiten vereinigt; dabei können entfernte Häkchen zurückkommen und
+  korrigierte Zeiten doppelt zählen.
+- Hat ein Gerät nach der Sicherung einen neuen Plan begonnen, bleibt dieser. Was ein
+  anderes Gerät inzwischen noch im alten Plan gelesen hat, liegt dann nur noch dort als
+  Kopie unter `before-sync`.
+- Gruppen, Erinnerungen und Geräteverbindungen gelten wieder wie zum Zeitpunkt der
+  Sicherung. Später verbundene Geräte behalten ihren Stand, müssen aber neu verbunden
+  werden.
+- Einen falschen Stand, der schon auf den Geräten ist, macht eine Wiederherstellung
+  nicht rückgängig: Die Geräte laden ihn wieder hoch.
+
+Neuer Server: erst `npm run server:deploy`, dann die Sicherung hinkopieren und
+`sudo leseweg-wiederherstellen /pfad/zur/sicherung.tar.gz --mit-schluesseln`.
+
+### Sicherungen auf dem Mac
+
+Der Mac holt die Sicherungen des Heimservers selbst ab: beim Anmelden und alle drei
+Stunden zwischen 5 und 23 Uhr, nach dem Ruhezustand wird nachgeholt. Jede Datei wird
+geprüft (Inhalt, Prüfsummen, Datenbank), bevor sie unter
+`~/Library/Application Support/Leseweg/Sicherungen/` landet. Es bleiben 30 tägliche,
+26 wöchentliche und 10 Sicherungen vor dem Aufspielen, auch wenn der Server seine
+verliert. Kommt länger als drei Tage nichts Neues an, erscheint höchstens einmal am Tag
+eine Mitteilung. Auch diese Dateien enthalten geheime Schlüssel.
+
+```sh
+scripts/mac/install.sh benutzer@server   # einrichten; ohne Angabe aktualisieren
+scripts/mac/uninstall.sh                 # entfernen, die Sicherungen bleiben
+```
+
+Voraussetzung ist ein SSH-Schlüssel, der ohne Rückfrage funktioniert
+(Vorgabe `~/.ssh/id_ed25519_zenserver`, sonst als zweite Angabe). Das Protokoll liegt in
+`~/Library/Logs/Leseweg/sicherung-abholen.log`.
 
 ## Entwicklung
 
